@@ -1,0 +1,951 @@
+// Relationships and delete policies are explained in docs/DATABASE.md.
+// Money columns are integer paise. Timestamps are UTC.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ─────────────────────────────── Enums ───────────────────────────────
+
+enum Role {
+  ADMIN
+  STUDENT
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum CourseStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CourseVisibility {
+  PUBLIC
+  UNLISTED
+}
+
+enum AccessPolicy {
+  LIFETIME
+  DAYS_AFTER_ENROLLMENT
+  FIXED_DATE
+}
+
+enum LessonType {
+  VIDEO
+  TEXT
+}
+
+enum VideoProviderName {
+  CLOUDFLARE_STREAM
+  YOUTUBE
+}
+
+enum VideoStatus {
+  PENDING_UPLOAD
+  PROCESSING
+  READY
+  ERROR
+}
+
+enum ResourceKind {
+  PDF
+  NOTES
+  IMAGE
+  ASSIGNMENT
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum EnrollmentSource {
+  PURCHASE
+  FREE
+  MANUAL
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  PAID
+  FAILED
+  REFUND_PENDING
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+enum RedemptionStatus {
+  RESERVED
+  CONFIRMED
+  RELEASED
+}
+
+enum QuizQuestionType {
+  SINGLE
+  MULTIPLE
+}
+
+enum NotificationChannel {
+  EMAIL
+  IN_APP
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum WebhookProvider {
+  RAZORPAY
+  CLOUDFLARE_STREAM
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+// ─────────────────────────────── Identity ───────────────────────────────
+
+model User {
+  id                 String     @id @default(uuid(7))
+  email              String     @unique @db.VarChar(254)
+  passwordHash       String     @db.VarChar(255)
+  name               String     @db.VarChar(120)
+  phone              String?    @db.VarChar(20)
+  role               Role       @default(STUDENT)
+  status             UserStatus @default(ACTIVE)
+  emailVerifiedAt    DateTime?  @db.DateTime(3)
+  lastLoginAt        DateTime?  @db.DateTime(3)
+  // Admin announcement emails (PRD §4.15). Students opt out from their profile; transactional
+  // emails (account, purchases, enrollment, expiry reminders) are always sent.
+  announcementEmails Boolean    @default(true)
+  createdAt          DateTime   @default(now()) @db.DateTime(3)
+  updatedAt          DateTime   @updatedAt @db.DateTime(3)
+
+  sessions                UserSession[]
+  devices                 UserDevice[]
+  passwordResetTokens     PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  deviceResetTokens       DeviceResetToken[]
+  enrollments             Enrollment[]             @relation("EnrollmentStudent")
+  enrollmentsGranted      Enrollment[]             @relation("EnrollmentGrantedBy")
+  progress                LessonProgress[]
+  orders                  Order[]
+  refundsRequested        Refund[]
+  couponRedemptions       CouponRedemption[]
+  videoAssetsCreated      VideoAsset[]
+  quizAttempts            QuizAttempt[]
+  certificates            Certificate[]            @relation("CertificateHolder")
+  certificatesRevoked     Certificate[]            @relation("CertificateRevokedBy")
+  notifications           Notification[]
+  announcements           Announcement[]
+  supportTickets          SupportTicket[]
+  supportMessages         SupportTicketMessage[]
+  auditLogs               AuditLog[]
+
+  @@index([role, status, createdAt])
+  @@index([name])
+  @@map("users")
+}
+
+model UserDevice {
+  id          String    @id @default(uuid(7))
+  userId      String
+  keyHash     String    @unique @db.Char(64)
+  label       String    @db.VarChar(100)
+  firstSeenAt DateTime  @default(now()) @db.DateTime(3)
+  lastSeenAt  DateTime  @default(now()) @db.DateTime(3)
+  revokedAt   DateTime? @db.DateTime(3)
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions UserSession[]
+
+  @@index([userId, revokedAt])
+  @@map("user_devices")
+}
+
+model UserSession {
+  id            String    @id @default(uuid(7))
+  userId        String
+  deviceId      String?
+  tokenHash     String    @unique @db.Char(64)
+  csrfSecret    String    @db.Char(64)
+  ipAddress     String?   @db.VarChar(45)
+  userAgent     String?   @db.VarChar(255)
+  createdAt     DateTime  @default(now()) @db.DateTime(3)
+  lastSeenAt    DateTime  @default(now()) @db.DateTime(3)
+  idleExpiresAt DateTime  @db.DateTime(3)
+  expiresAt     DateTime  @db.DateTime(3)
+  revokedAt     DateTime? @db.DateTime(3)
+  revokedReason String?   @db.VarChar(50)
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device UserDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([deviceId])
+  @@map("user_sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid(7))
+  userId    String
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime  @db.DateTime(3)
+  usedAt    DateTime? @db.DateTime(3)
+  createdAt DateTime  @default(now()) @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("password_reset_tokens")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(uuid(7))
+  userId    String
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime  @db.DateTime(3)
+  usedAt    DateTime? @db.DateTime(3)
+  createdAt DateTime  @default(now()) @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("email_verification_tokens")
+}
+
+// One-time "sign out of all devices" links (docs/SECURITY.md §3). Same shape and rules as
+// PasswordResetToken (32 bytes, SHA-256 stored, single-use, 30 min), kept separate so issuing
+// one kind of link never invalidates the other.
+model DeviceResetToken {
+  id        String    @id @default(uuid(7))
+  userId    String
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime  @db.DateTime(3)
+  usedAt    DateTime? @db.DateTime(3)
+  createdAt DateTime  @default(now()) @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("device_reset_tokens")
+}
+
+// ─────────────────────────────── Catalogue ───────────────────────────────
+
+model Course {
+  id               String           @id @default(uuid(7))
+  slug             String           @unique @db.VarChar(160)
+  title            String           @db.VarChar(200)
+  subtitle         String?          @db.VarChar(300)
+  shortDescription String           @db.VarChar(500)
+  descriptionHtml  String           @db.MediumText
+  thumbnailKey     String?          @db.VarChar(255)
+  status           CourseStatus     @default(DRAFT)
+  visibility       CourseVisibility @default(PUBLIC)
+  pricePaise       Int              @default(0)
+  salePricePaise   Int?
+  currency         String           @default("INR") @db.Char(3)
+  accessPolicy     AccessPolicy     @default(LIFETIME)
+  accessDays       Int?
+  accessEndsAt     DateTime?        @db.DateTime(3)
+  allowRepurchase  Boolean          @default(true)
+  learningOutcomes Json
+  requirements     Json
+  targetAudience   Json
+  faqs             Json
+  seoTitle         String?          @db.VarChar(70)
+  seoDescription   String?          @db.VarChar(170)
+  isFeatured       Boolean          @default(false)
+  featuredPosition Int?
+  publishedAt      DateTime?        @db.DateTime(3)
+  archivedAt       DateTime?        @db.DateTime(3)
+  createdAt        DateTime         @default(now()) @db.DateTime(3)
+  updatedAt        DateTime         @updatedAt @db.DateTime(3)
+
+  sections      CourseSection[]
+  lessons       Lesson[]
+  categories    CourseCategoryAssignment[]
+  enrollments   Enrollment[]
+  orderItems    OrderItem[]
+  couponCourses CouponCourse[]
+  certificates  Certificate[]
+  testimonials  Testimonial[]
+  announcements Announcement[]
+
+  @@index([status, visibility, publishedAt])
+  @@index([isFeatured, featuredPosition])
+  @@fulltext([title, shortDescription])
+  @@map("courses")
+}
+
+model CourseCategory {
+  id        String   @id @default(uuid(7))
+  name      String   @db.VarChar(80)
+  slug      String   @unique @db.VarChar(80)
+  position  Int      @default(0)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  courses CourseCategoryAssignment[]
+
+  @@map("course_categories")
+}
+
+model CourseCategoryAssignment {
+  courseId   String
+  categoryId String
+
+  course   Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  category CourseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([courseId, categoryId])
+  @@index([categoryId])
+  @@map("course_category_assignments")
+}
+
+model CourseSection {
+  id        String   @id @default(uuid(7))
+  courseId  String
+  title     String   @db.VarChar(200)
+  position  Int
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  course  Course   @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  lessons Lesson[]
+
+  @@index([courseId, position])
+  @@map("course_sections")
+}
+
+model Lesson {
+  id                        String     @id @default(uuid(7))
+  // Denormalised from section for fast authorization; services keep it equal to section.courseId.
+  courseId                  String
+  sectionId                 String
+  title                     String     @db.VarChar(200)
+  descriptionHtml           String?    @db.MediumText
+  type                      LessonType @default(VIDEO)
+  position                  Int
+  isPreview                 Boolean    @default(false)
+  isPublished               Boolean    @default(false)
+  videoAssetId              String?
+  youtubeRiskAcknowledgedAt DateTime?  @db.DateTime(3)
+  archivedAt                DateTime?  @db.DateTime(3)
+  createdAt                 DateTime   @default(now()) @db.DateTime(3)
+  updatedAt                 DateTime   @updatedAt @db.DateTime(3)
+
+  course     Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  section    CourseSection    @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  videoAsset VideoAsset?      @relation(fields: [videoAssetId], references: [id], onDelete: SetNull)
+  resources  LessonResource[]
+  progress   LessonProgress[]
+  quiz       Quiz?
+
+  @@index([sectionId, position])
+  @@index([courseId, isPublished])
+  @@index([videoAssetId])
+  @@map("lessons")
+}
+
+model VideoAsset {
+  id                String            @id @default(uuid(7))
+  provider          VideoProviderName
+  providerVideoId   String            @db.VarChar(64)
+  title             String            @db.VarChar(200)
+  status            VideoStatus       @default(PENDING_UPLOAD)
+  durationSeconds   Int?
+  thumbnailUrl      String?           @db.VarChar(500)
+  requireSignedUrls Boolean           @default(true)
+  errorReason       String?           @db.VarChar(255)
+  uploadExpiresAt   DateTime?         @db.DateTime(3)
+  readyAt           DateTime?         @db.DateTime(3)
+  createdById       String
+  createdAt         DateTime          @default(now()) @db.DateTime(3)
+  updatedAt         DateTime          @updatedAt @db.DateTime(3)
+
+  createdBy User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  lessons   Lesson[]
+
+  @@unique([provider, providerVideoId])
+  @@index([status])
+  @@index([createdById])
+  @@map("video_assets")
+}
+
+model LessonResource {
+  id               String       @id @default(uuid(7))
+  lessonId         String
+  title            String       @db.VarChar(200)
+  kind             ResourceKind
+  storageKey       String       @unique @db.VarChar(255)
+  originalFilename String       @db.VarChar(255)
+  mimeType         String       @db.VarChar(100)
+  sizeBytes        Int
+  isDownloadable   Boolean      @default(true)
+  position         Int          @default(0)
+  createdAt        DateTime     @default(now()) @db.DateTime(3)
+  updatedAt        DateTime     @updatedAt @db.DateTime(3)
+
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Restrict)
+
+  @@index([lessonId, position])
+  @@map("lesson_resources")
+}
+
+// ─────────────────────────────── Learning ───────────────────────────────
+
+model Enrollment {
+  id            String           @id @default(uuid(7))
+  userId        String
+  courseId      String
+  orderId       String?
+  source        EnrollmentSource
+  status        EnrollmentStatus @default(ACTIVE)
+  // "{userId}:{courseId}" while ACTIVE, NULL otherwise → at most one ACTIVE enrollment per pair.
+  activeKey     String?          @unique @db.VarChar(80)
+  enrolledAt    DateTime         @default(now()) @db.DateTime(3)
+  expiresAt     DateTime?        @db.DateTime(3)
+  revokedAt     DateTime?        @db.DateTime(3)
+  revokedReason String?          @db.VarChar(255)
+  manualReason  String?          @db.VarChar(255)
+  grantedById   String?
+  createdAt     DateTime         @default(now()) @db.DateTime(3)
+  updatedAt     DateTime         @updatedAt @db.DateTime(3)
+
+  user      User   @relation("EnrollmentStudent", fields: [userId], references: [id], onDelete: Restrict)
+  course    Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  order     Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  grantedBy User?  @relation("EnrollmentGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([courseId, status])
+  @@index([status, expiresAt])
+  @@index([orderId])
+  @@index([grantedById])
+  @@index([enrolledAt])
+  @@map("enrollments")
+}
+
+model LessonProgress {
+  id              String    @id @default(uuid(7))
+  userId          String
+  lessonId        String
+  positionSeconds Int       @default(0)
+  furthestSeconds Int       @default(0)
+  watchedSeconds  Int       @default(0)
+  lastHeartbeatAt DateTime? @db.DateTime(3)
+  completed       Boolean   @default(false)
+  completedAt     DateTime? @db.DateTime(3)
+  createdAt       DateTime  @default(now()) @db.DateTime(3)
+  updatedAt       DateTime  @updatedAt @db.DateTime(3)
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, lessonId])
+  @@index([userId, updatedAt])
+  @@index([lessonId])
+  @@index([updatedAt])
+  @@index([completedAt])
+  @@map("lesson_progress")
+}
+
+// ─────────────────────────────── Commerce ───────────────────────────────
+
+model Order {
+  id             String      @id @default(uuid(7))
+  orderNumber    String      @unique @db.VarChar(30)
+  userId         String
+  status         OrderStatus @default(PENDING)
+  subtotalPaise  Int
+  discountPaise  Int         @default(0)
+  totalPaise     Int
+  currency       String      @default("INR") @db.Char(3)
+  couponId       String?
+  gatewayOrderId String?     @unique @db.VarChar(64)
+  paidAt         DateTime?   @db.DateTime(3)
+  createdAt      DateTime    @default(now()) @db.DateTime(3)
+  updatedAt      DateTime    @updatedAt @db.DateTime(3)
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  coupon      Coupon?           @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  items       OrderItem[]
+  payments    Payment[]
+  enrollments Enrollment[]
+  redemption  CouponRedemption?
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([couponId])
+  @@index([paidAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                  String @id @default(uuid(7))
+  orderId             String
+  courseId            String
+  courseTitleSnapshot String @db.VarChar(200)
+  unitPricePaise      Int
+  discountPaise       Int    @default(0)
+  finalPricePaise     Int
+
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([courseId])
+  @@map("order_items")
+}
+
+model Payment {
+  id                  String        @id @default(uuid(7))
+  orderId             String
+  gateway             String        @default("RAZORPAY") @db.VarChar(20)
+  gatewayPaymentId    String        @unique @db.VarChar(64)
+  status              PaymentStatus @default(PENDING)
+  amountPaise         Int
+  amountRefundedPaise Int           @default(0)
+  currency            String        @db.Char(3)
+  method              String?       @db.VarChar(30)
+  errorCode           String?       @db.VarChar(100)
+  errorDescription    String?       @db.VarChar(255)
+  signatureVerifiedAt DateTime?     @db.DateTime(3)
+  webhookConfirmedAt  DateTime?     @db.DateTime(3)
+  capturedAt          DateTime?     @db.DateTime(3)
+  createdAt           DateTime      @default(now()) @db.DateTime(3)
+  updatedAt           DateTime      @updatedAt @db.DateTime(3)
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refunds Refund[]
+
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@index([capturedAt])
+  @@map("payments")
+}
+
+model Refund {
+  id               String       @id @default(uuid(7))
+  paymentId        String
+  gatewayRefundId  String?      @unique @db.VarChar(64)
+  idempotencyKey   String       @unique @db.VarChar(64)
+  amountPaise      Int
+  status           RefundStatus @default(PENDING)
+  reason           String       @db.VarChar(255)
+  revokeEnrollment Boolean
+  gatewayResponse  Json?
+  requestedById    String
+  processedAt      DateTime?    @db.DateTime(3)
+  createdAt        DateTime     @default(now()) @db.DateTime(3)
+  updatedAt        DateTime     @updatedAt @db.DateTime(3)
+
+  payment     Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  requestedBy User    @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([paymentId])
+  @@index([status, processedAt])
+  @@index([requestedById])
+  @@map("refunds")
+}
+
+model Coupon {
+  id                  String     @id @default(uuid(7))
+  code                String     @unique @db.VarChar(40)
+  type                CouponType
+  percentOff          Int?
+  amountOffPaise      Int?
+  maxDiscountPaise    Int?
+  minOrderPaise       Int        @default(0)
+  startsAt            DateTime?  @db.DateTime(3)
+  expiresAt           DateTime?  @db.DateTime(3)
+  maxRedemptions      Int?
+  perUserLimit        Int        @default(1)
+  redeemedCount       Int        @default(0)
+  appliesToAllCourses Boolean    @default(true)
+  isActive            Boolean    @default(true)
+  createdAt           DateTime   @default(now()) @db.DateTime(3)
+  updatedAt           DateTime   @updatedAt @db.DateTime(3)
+
+  courses     CouponCourse[]
+  redemptions CouponRedemption[]
+  orders      Order[]
+
+  @@map("coupons")
+}
+
+// Course restrictions for coupons (not in the original model list; needed for course-specific coupons).
+model CouponCourse {
+  couponId String
+  courseId String
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@id([couponId, courseId])
+  @@index([courseId])
+  @@map("coupon_courses")
+}
+
+model CouponRedemption {
+  id            String           @id @default(uuid(7))
+  couponId      String
+  userId        String
+  orderId       String           @unique
+  status        RedemptionStatus @default(RESERVED)
+  discountPaise Int
+  createdAt     DateTime         @default(now()) @db.DateTime(3)
+  updatedAt     DateTime         @updatedAt @db.DateTime(3)
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([couponId, userId, status])
+  @@index([userId])
+  @@map("coupon_redemptions")
+}
+
+// ─────────────────────── Quizzes & certificates (feature-flagged) ───────────────────────
+
+model Quiz {
+  id             String   @id @default(uuid(7))
+  lessonId       String   @unique
+  title          String   @db.VarChar(200)
+  passingPercent Int      @default(60)
+  maxAttempts    Int?
+  isPublished    Boolean  @default(false)
+  createdAt      DateTime @default(now()) @db.DateTime(3)
+  updatedAt      DateTime @updatedAt @db.DateTime(3)
+
+  lesson    Lesson         @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  questions QuizQuestion[]
+  attempts  QuizAttempt[]
+
+  @@map("quizzes")
+}
+
+model QuizQuestion {
+  id        String           @id @default(uuid(7))
+  quizId    String
+  prompt    String           @db.Text
+  // SINGLE: exactly one correct option; MULTIPLE: the exact set of correct options must be chosen.
+  type      QuizQuestionType @default(SINGLE)
+  position  Int
+  points    Int              @default(1)
+  createdAt DateTime         @default(now()) @db.DateTime(3)
+  updatedAt DateTime         @updatedAt @db.DateTime(3)
+
+  quiz    Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  options QuizOption[]
+  answers QuizAnswer[]
+
+  @@index([quizId, position])
+  @@map("quiz_questions")
+}
+
+model QuizOption {
+  id         String  @id @default(uuid(7))
+  questionId String
+  text       String  @db.VarChar(500)
+  // Never included in student-facing projections before grading.
+  isCorrect  Boolean @default(false)
+  position   Int
+
+  question QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answers  QuizAnswer[]
+
+  @@index([questionId, position])
+  @@map("quiz_options")
+}
+
+model QuizAttempt {
+  id            String    @id @default(uuid(7))
+  quizId        String
+  userId        String
+  attemptNumber Int
+  startedAt     DateTime  @default(now()) @db.DateTime(3)
+  submittedAt   DateTime? @db.DateTime(3)
+  scorePercent  Int?
+  passed        Boolean?
+
+  quiz    Quiz         @relation(fields: [quizId], references: [id], onDelete: Restrict)
+  user    User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  answers QuizAnswer[]
+
+  @@unique([quizId, userId, attemptNumber])
+  @@index([userId, startedAt])
+  @@map("quiz_attempts")
+}
+
+// One row per option a student chose (a MULTIPLE question has several rows per attempt).
+model QuizAnswer {
+  id         String  @id @default(uuid(7))
+  attemptId  String
+  questionId String
+  optionId   String
+  isCorrect  Boolean
+
+  attempt  QuizAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  option   QuizOption   @relation(fields: [optionId], references: [id], onDelete: Restrict)
+
+  @@unique([attemptId, questionId, optionId])
+  @@index([questionId])
+  @@index([optionId])
+  @@map("quiz_answers")
+}
+
+model Certificate {
+  id                String    @id @default(uuid(7))
+  certificateNumber String    @unique @db.VarChar(40)
+  userId            String
+  courseId          String
+  // "{userId}:{courseId}" while valid, NULL once revoked.
+  activeKey         String?   @unique @db.VarChar(80)
+  issuedAt          DateTime  @default(now()) @db.DateTime(3)
+  revokedAt         DateTime? @db.DateTime(3)
+  revokedReason     String?   @db.VarChar(255)
+  revokedById       String?
+
+  user      User   @relation("CertificateHolder", fields: [userId], references: [id], onDelete: Restrict)
+  course    Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  revokedBy User?  @relation("CertificateRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([courseId])
+  @@index([revokedById])
+  @@map("certificates")
+}
+
+// ─────────────────────────── Content, support, operations ───────────────────────────
+
+model SiteSetting {
+  key         String   @id @db.VarChar(80)
+  value       Json
+  updatedById String?
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  @@map("site_settings")
+}
+
+model PageContent {
+  id             String   @id @default(uuid(7))
+  slug           String   @unique @db.VarChar(80)
+  title          String   @db.VarChar(200)
+  // Stored only after server-side sanitization.
+  bodyHtml       String?  @db.MediumText
+  blocks         Json?
+  seoTitle       String?  @db.VarChar(70)
+  seoDescription String?  @db.VarChar(170)
+  isPublished    Boolean  @default(false)
+  updatedById    String?
+  createdAt      DateTime @default(now()) @db.DateTime(3)
+  updatedAt      DateTime @updatedAt @db.DateTime(3)
+
+  @@map("page_contents")
+}
+
+model Testimonial {
+  id          String   @id @default(uuid(7))
+  authorName  String   @db.VarChar(120)
+  authorTitle String?  @db.VarChar(120)
+  quote       String   @db.Text
+  avatarKey   String?  @db.VarChar(255)
+  rating      Int?
+  courseId    String?
+  isPublished Boolean  @default(false)
+  position    Int      @default(0)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  course Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+
+  @@index([isPublished, position])
+  @@index([courseId])
+  @@map("testimonials")
+}
+
+model SupportTicket {
+  id        String       @id @default(uuid(7))
+  userId    String?
+  email     String       @db.VarChar(254)
+  name      String       @db.VarChar(120)
+  subject   String       @db.VarChar(200)
+  category  String       @db.VarChar(40)
+  status    TicketStatus @default(OPEN)
+  createdAt DateTime     @default(now()) @db.DateTime(3)
+  updatedAt DateTime     @updatedAt @db.DateTime(3)
+
+  user     User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  messages SupportTicketMessage[]
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("support_tickets")
+}
+
+// Newsletter / lead capture from the public site (POST /leads, decided in Phase 9). One row per
+// email; a repeat sign-up only refreshes `updatedAt`. Not linked to accounts.
+model Lead {
+  id        String   @id @default(uuid(7))
+  email     String   @unique @db.VarChar(254)
+  name      String?  @db.VarChar(120)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  @@index([createdAt])
+  @@map("leads")
+}
+
+// Ticket replies (added beyond the original model list so tickets can hold a conversation).
+model SupportTicketMessage {
+  id          String   @id @default(uuid(7))
+  ticketId    String
+  authorId    String?
+  isFromAdmin Boolean  @default(false)
+  body        String   @db.Text
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([ticketId, createdAt])
+  @@index([authorId])
+  @@map("support_ticket_messages")
+}
+
+model Notification {
+  id                String              @id @default(uuid(7))
+  userId            String?
+  channel           NotificationChannel @default(EMAIL)
+  template          String              @db.VarChar(60)
+  subject           String              @db.VarChar(200)
+  // Never contains raw secrets or one-time tokens.
+  payload           Json
+  status            NotificationStatus  @default(QUEUED)
+  attempts          Int                 @default(0)
+  lastError         String?             @db.VarChar(500)
+  sendAfter         DateTime            @default(now()) @db.DateTime(3)
+  sentAt            DateTime?           @db.DateTime(3)
+  providerMessageId String?             @db.VarChar(120)
+  // Set for notifications that must be queued at most once (expiry reminders, announcement
+  // recipients, enrollment confirmations); a second insert with the same key is skipped.
+  dedupeKey         String?             @unique @db.VarChar(191)
+  createdAt         DateTime            @default(now()) @db.DateTime(3)
+  updatedAt         DateTime            @updatedAt @db.DateTime(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, sendAfter])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+// An admin announcement (POST /admin/announcements). The body is stored once here; each recipient
+// gets a QUEUED Notification (template "announcement") that refers to it.
+model Announcement {
+  id             String   @id @default(uuid(7))
+  subject        String   @db.VarChar(200)
+  // Stored only after server-side sanitization.
+  bodyHtml       String   @db.MediumText
+  bodyText       String   @db.MediumText
+  // Null = every student; otherwise the students enrolled in this course.
+  courseId       String?
+  recipientCount Int      @default(0)
+  createdById    String?
+  createdAt      DateTime @default(now()) @db.DateTime(3)
+
+  course    Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([courseId])
+  @@index([createdById])
+  @@map("announcements")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid(7))
+  actorUserId String?
+  action      String   @db.VarChar(80)
+  entityType  String   @db.VarChar(60)
+  entityId    String?  @db.VarChar(191)
+  metadata    Json?
+  ipAddress   String?  @db.VarChar(45)
+  requestId   String?  @db.VarChar(64)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorUserId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model WebhookEvent {
+  id          String          @id @default(uuid(7))
+  provider    WebhookProvider
+  eventId     String          @db.VarChar(128)
+  eventType   String          @db.VarChar(80)
+  status      WebhookStatus   @default(RECEIVED)
+  attempts    Int             @default(0)
+  error       String?         @db.VarChar(500)
+  // Sanitized subset of the provider payload.
+  payload     Json
+  receivedAt  DateTime        @default(now()) @db.DateTime(3)
+  processedAt DateTime?       @db.DateTime(3)
+
+  @@unique([provider, eventId])
+  @@index([status, receivedAt])
+  @@map("webhook_events")
+}

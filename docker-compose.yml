@@ -1,0 +1,26 @@
+# DEVELOPMENT ONLY — local MySQL for development and automated tests.
+# Credentials here are throwaway local values; production uses its own least-privilege users.
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: avp-lms-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root_dev_only
+      MYSQL_DATABASE: lms_dev
+      MYSQL_USER: lms
+      MYSQL_PASSWORD: lms_dev_only
+    ports:
+      - '3306:3306'
+    command: ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_0900_ai_ci']
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-uroot', '-proot_dev_only']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mysql-data:

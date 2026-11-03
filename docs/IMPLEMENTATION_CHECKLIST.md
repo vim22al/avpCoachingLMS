@@ -1,0 +1,211 @@
+# Implementation Checklist
+
+Legend: ☐ todo · ☑ done · ⛔ blocked (needs decision/credential)
+
+## Phase 1 — Discovery ☑
+
+- ☑ Repository inspected: empty directory, not a git repo. Tooling: Node 24.4.1, npm 11.4.2, git 2.50, Docker 29.7. No pnpm, no local MySQL client (MySQL will run in Docker for development).
+- ☑ Assumptions documented (PRD §3)
+
+## Phase 2 — Planning ☑
+
+- ☑ PRD, ARCHITECTURE, DATABASE, API, SECURITY, DEPLOYMENT, TESTING docs
+- ☑ Owner review & decisions (D4 console email for now, D7 yes, D8 explicit error — approved 2026-10-26)
+
+## Phase 3 — Foundation ☑
+
+- ☑ `git init`, `.gitignore`, `.editorconfig`, npm workspaces root
+- ☑ `packages/shared` (Zod schemas, enums, money utils)
+- ☑ `apps/api`: Express 5 + TS strict, config loader (Zod-validated env), pino + requestId, helmet, CORS, body limits, error handler, `/health`, `/health/ready`
+- ☑ Prisma (stable 7.x + MariaDB adapter) — full schema from DATABASE.md, first migration, CHECK constraints migration, dev seed, `admin:create` CLI
+- ☑ `docker-compose.yml` with MySQL 8.4 (dev + test databases)
+- ☑ `apps/web`: Vite + React + TS + Tailwind v4 theme tokens (CSS variables), Inter, router, TanStack Query, layouts (public / student / admin with collapsible sidebar), UI primitives (Button, Input, Card, Table→cards on mobile, Skeleton, EmptyState, ErrorState, Toast)
+- ☑ ESLint + Prettier, Vitest (api + web), Supertest harness, Playwright config
+- ☑ `.env.example`, README setup instructions
+- ☑ Gate: build, typecheck, lint, tests pass
+
+## Phase 4 — Authentication
+
+- ☑ Register / verify email / login / logout / me
+- ☑ DB sessions, CSRF, cookies, idle/absolute expiry, regeneration
+- ☑ Forgot/reset password, change password
+- ☑ Device limit + session list/revoke + device-reset email (applies to all roles; concurrency-safe)
+- ☑ Rate limits
+- ☐ Argon2id tuning — OWASP-minimum parameters (m=19456, t=2, p=1) in place; benchmarking on the production host waits for D1 hosting
+- ☑ Role middleware, admin route enumeration test, `requireVerified` guard (D7)
+- ☑ Email provider abstraction + console dev provider + outbox (real provider pending D4 account)
+- ☑ Auth UI pages
+- ☑ Tests (TESTING.md §2 Auth + isolation basics, plus concurrency races)
+
+## Phase 5 — Courses ☑
+
+- ☑ Categories, course CRUD, publish/unpublish/archive rules, thumbnails (image pipeline: `sharp` → WebP 320/640/1280, magic-byte check, ≤ 5 MB)
+- ☑ Sections/lessons CRUD, reorder, move (same course), soft delete
+- ☑ Public catalogue APIs + pages (home, list, detail) with safe projections
+- ☑ Admin course & curriculum builder UI (unsaved-changes guard, archived → draft)
+- ☑ Tests — API (incl. concurrent curriculum/category writes, publish rules on live courses), web, full gate
+
+**Status:** done 2026-10-27 — all 18 review findings addressed (findings 1 and 5 were the same issue); typecheck, lint, Prettier, tests and build pass.
+
+**Notes from this phase:**
+
+- Production refuses `STORAGE_DRIVER=local`; thumbnails in production need the R2 adapter (D5, Phase 7).
+- Published VIDEO lessons may have no video until Phase 6.
+- A published course cannot be edited into a state that breaks the publish rules (409); unpublish first. This covers lesson edits too (e.g. adding an unconfirmed YouTube video to a paid course). Problems the course already had (an access end date that has passed) do not block unrelated edits.
+- Page numbers are capped at 10 000 (`MAX_PAGE`) on every paginated endpoint.
+- The public media route shares the global 300/min per-IP limit with the API.
+- Curriculum writes queue on a per-course row lock. With a small DB pool, many simultaneous writes to one course can wait past Prisma's 2 s transaction wait and fail with 500 (seen only in a stress test with a 3-connection pool). Revisit in Phase 11 hardening (map P2028 to 503 / raise `maxWait`).
+- Category positions: concurrent creates are serialised by locking the existing rows; only the very first categories of an empty table can tie (ordering then falls back to name; a reorder fixes it).
+- Lesson duration comes from its video; course lesson count/duration are computed on read.
+
+## Phase 6 — Video ⛔ (real verification needs Cloudflare credentials)
+
+- ☑ VideoProvider interface + mock (`VIDEO_PROVIDER=mock`, refused in production)
+- ☑ Cloudflare Stream: tus direct upload, status, webhook verification, signed RS256 tokens — official docs re-read 2026-11-01 (ARCHITECTURE.md §5.1 lists what changed from the plan)
+- ☑ YouTube: shared URL/id parser (table-tested), nocookie embed, paid-lesson warning + acknowledgement (Phase 5 UI)
+- ☑ Playback authorization endpoint (`POST /learn/lessons/:id/playback`) + audit-logged admin previews
+- ☑ `video-status-sync` job (`npm run jobs:video-status-sync`), webhook de-duplication
+- ☑ Admin video library & upload UI (tus via `tus-js-client` 4.3.1, progress, cancel deletes the half-upload), YouTube dialog with "not private" warning, preview dialog, lesson video picker, "Watch" button in the curriculum
+- ☑ Tests (mock provider, fake `fetch` for Cloudflare); ☐ manual verification with a real Cloudflare test account
+
+**Status:** code done 2026-11-01 — API 336 tests, web 224 tests; manual Cloudflare check pending credentials.
+
+**Notes from this phase:**
+
+- Deleting a video that live lessons use is refused (409, names the lessons) instead of unpublishing them, so a live course never silently loses a video.
+- Upload links last 30 min by default (`VIDEO_UPLOAD_URL_TTL_MINUTES`, up to 6 h). If large uploads fail on slow connections, raise it.
+- Admins do not bypass enrollment on the student playback route; they use the preview routes (audit-logged).
+- Real-account checks still to do once credentials exist: an upload of > 200 MB, the webhook arriving, a signed token playing in the browser, an unsigned URL refused, the CSP in a real browser.
+
+## Phase 7 — Student learning ☑
+
+**Status:** code done 2026-11-01 — API 472 tests, web 257 tests.
+
+- ☑ Enrollment service (free, manual, expiry, revoke, extend), `expire-enrollments` job, `createEnrollment(tx)` for payments
+- ☑ API: course/lesson learning views, playback, progress heartbeat + `sendBeacon` path, text completion, dashboard, my courses, access, orders, support tickets
+- ☑ Resources upload/download (magic bytes + extension + MIME must agree; images re-encoded), storage abstraction with local dev adapter and S3/R2 adapter (`@aws-sdk/client-s3` 3.1161.0, private bucket, 5-min signed downloads)
+- ☑ Player page (Cloudflare Stream Player SDK, YouTube IFrame API on youtube-nocookie, dev mock player), sidebar with ticks + course %, prev/next, resume, completion, heartbeat every 15 s + `sendBeacon` on leave, token refresh before expiry
+- ☑ Student dashboard, my courses, purchase history, support tickets, enrollment buttons on the course page, admin lesson resources
+- ☑ API tests (472 total in API after this phase); ☐ E2E learning flow (Phase 11)
+
+**Notes from this phase:**
+
+- Multer now decodes uploaded file names as UTF-8 (names like "résumé" were garbled before).
+- The R2 adapter is unit-tested with a mocked client; a real bucket check waits for credentials (D5).
+- Don't run two API test processes at once: they share `lms_test`.
+- Player scripts need CSP `script-src https://www.youtube.com https://embed.cloudflarestream.com` (added with Phase 8's CSP work); check both players in a real browser.
+- Links from the player back to the course page carry `?course=<slug>` because the learn API returns only the course id. Cleaner: return the slug from `GET /learn/courses/:id` (Phase 11 polish).
+- Web test timeout raised to 20 s: interaction tests timed out only when API tests ran at the same time.
+
+## Phase 8 — Payments ⛔ (needs Razorpay test keys for manual verification)
+
+**Status:** code done 2026-11-02 — API 544 tests, web 283 tests; manual Razorpay check pending keys.
+
+- ☑ PaymentGateway interface + Razorpay (REST via `fetch`, no SDK; facts checked on razorpay.com/docs 2026-11-01) + mock (`PAYMENT_GATEWAY=mock`, refused in production)
+- ☑ Orders, quote, coupon reservation (row locks, concurrency-tested), 0-total orders, `/checkout/mock-pay` for dev/E2E
+- ☑ Verify endpoint, webhook (dedupe, retry of FAILED events), one `applyGatewayState` state machine, `reconcile-payments` + `cleanup` jobs
+- ☑ Refunds (admin, idempotency key, unknown outcome → reconciled), admin orders/payments/coupons APIs, CSV export (formula-safe)
+- ☑ Purchase success/failure emails; CSP for Razorpay + player scripts
+- ☑ Checkout page (coupon quote, verified-email gate), Checkout.js (lazy) + dev payment dialog for the mock, one order status page (success/failure, polls until PAID), admin orders/order detail/payments (sync, refund dialog with one idempotency key)/coupons, CSV export link
+- ☑ API tests (544 total); ☐ manual check with Razorpay test keys
+
+**Notes from this phase:**
+
+- Order numbers are random (`ORD-YYYY-XXXXXXXX`), not sequential, so they can't be guessed or counted.
+- Refunds made in the Razorpay dashboard are not imported; refund through the admin.
+- Keep Razorpay auto-capture on. Webhook events: payment.authorized, payment.captured, payment.failed, order.paid, refund.processed, refund.failed.
+- Refund body field is `enrollmentAction` (REVOKE/KEEP); default revokes on a full refund only.
+- `POST /learn/lessons/:id/complete` also accepts VIDEO lessons whose length is unknown.
+- GST invoices (D3) not built.
+- Web uses `?course=<slug>` on checkout status/player links. Phase 11 polish: add `courseSlug` to checkout orders, my-orders items and the learn course API, and a `codeLocked` flag to admin coupons (the server locks a code after any redemption, even released).
+- Web async test timeout raised to 4 s (`tests/setup.ts`): first `findBy` calls timed out only under heavy parallel load.
+
+## Phase 9 — Admin ☑
+
+**Status:** code done 2026-11-02 — API 580 tests, web 307 tests.
+
+- ☑ API: overview KPIs (PRD §5; IST date ranges; settlement not computed), students (list/detail/suspend/reactivate/sessions/reset emails; admin accounts are out of reach → 404), website content (site sections, featured courses, pages, testimonials, site images, leads), settings (device limit, completion threshold, refund default, feature flags), support inbox, audit log viewer (secrets redacted), public `/site`, `/pages/:slug`, `/testimonials`, `/leads`, `/contact` (honeypot `website`)
+- ☑ Web: overview (IST presets), students list/detail + actions, website content editor (sections, featured, pages, testimonials, leads), settings, support inbox, audit log; public home from `/site`, `/p/:slug` pages, contact form, newsletter, grouped admin nav
+- ☑ API tests (580 total)
+
+**Notes from this phase:**
+
+- New migration `20261102021954_add_leads` (one row per email). Run `npm run db:migrate -w @avp/api` on the dev database.
+- Device limit setting is 1–20; PRD's "0 = unlimited" is not supported.
+- Site images uploaded but never used are not cleaned up yet.
+- Anonymous contact-ticket replies are emailed once, without outbox retry.
+- Site FAQ answers are plain text (shown with line breaks), not rich text.
+- Phase 11 polish suggested by the web side: `/site` returns featured course cards (home now scans `/courses`); create-only mode for page upsert (client check is racy); `revokedReason`/`manualReason` in admin student enrollments; feature flags report whether they have UI.
+
+## Phase 10 — Advanced ☑
+
+**Status:** done 2026-11-03 — API 634 tests, web 332 tests.
+
+- ☑ API: reports (revenue, enrollments, student activity, refunds, course popularity, completion; IST ranges; CSV), announcements (sanitized, opt-out, batched into the outbox), enrollment emails (FREE/MANUAL), `expiry-reminders` and `email-outbox` jobs (backoff 2^n min, max 5)
+- ☑ API: quizzes (flag; server grading; passing completes the lesson) and certificates (flag; issued once at 100%; public verification keeps working when the flag is off)
+- ☑ API: SEO — injected title/description/canonical/OG/Twitter/robots tags, `/sitemap.xml`, `/robots.txt`, `noindex` for unlisted and private areas
+- ☑ API polish: `courseSlug` on checkout orders / my orders / learn lessons, `codeLocked` on coupons, `features` in `/site`
+- ☑ Web: reports, announcements, quiz editor + player, certificates (print + verify), opt-out toggle, with tests (25 new)
+- ☑ API tests (634 total)
+
+**Notes from this phase:**
+
+- Migration `20261102120000_phase10_reports_notifications_quizzes` (opt-out flag, quiz question type, announcements, notification dedupe key, report indexes).
+- Purchases do not get the enrollment email (the purchase email already confirms the course) — owner may want both.
+- A revoked certificate is never re-issued automatically.
+- Students with unconfirmed email don't receive announcements.
+- New cron jobs: `jobs:email-outbox:dist` every 1–5 min, `jobs:expiry-reminders:dist` daily.
+
+## Phase 11 — Testing & hardening ☑
+
+**Status:** done 2026-11-03 — API 644 tests, web 332 tests, E2E 26 (13 per viewport); typecheck, lint, Prettier pass. `learning.test.ts` "cannot credit more than the elapsed wall-clock time" failed once while the web suite ran alongside, and passed on its own and in the rerun (timing-sensitive under load).
+
+- ☑ Playwright E2E on desktop + Pixel 7 with its own servers (ports 3100/5180) and database (`lms_e2e`, never wiped): the full TESTING.md §3 scenario, auth, smoke, axe scans of 7 public + 6 admin pages — 26/26 pass (TESTING.md §4)
+- ☑ axe fixes: success colour darkened to #146c35 (badge contrast), account-menu button name now contains its visible text, chart scroll area keyboard-focusable
+- ☑ Bug fixed: the dev mock player ignored Play under React StrictMode (its adapter was destroyed by the first effect run)
+- ☑ Security review against SECURITY.md (no high findings); `dangerouslySetInnerHTML` now lint-banned outside SafeHtml (§6)
+- ☑ `npm audit --omit=dev`: 0 vulnerabilities. Dev-only: 11 moderate (minimatch via eslint/typescript-eslint), waiting for upstream
+- ☑ Busy database (P2028 etc.) answers 503 SERVICE_BUSY with Retry-After instead of 500
+- ☑ Bundle: entry 97 kB gzip + shared chunk 81 kB gzip (mostly zod + shared schemas); admin and player pages are lazy-loaded
+- ☐ Slow-query check on production-sized data (needs real data/host — Phase 12)
+
+**Open items from the security review (owner/Phase 12):**
+
+- `TRUST_PROXY_HOPS` has no production check: behind Nginx it must be 1, or every visitor shares one rate-limit bucket. Set and verify during deployment (log `req.ip`).
+- Per-email recovery limit (3/hour) is shared by all callers, so someone can use up a victim's forgot-password quota. Option: answer 204 silently instead of 429.
+- Razorpay webhook de-dup uses the `x-razorpay-event-id` header (not signed); a replay with a new id is a no-op thanks to the state machine. Optional: also de-dup on a body hash.
+- Image resources get the 50 MB resource limit, not 5 MB (admin-only, re-encoded).
+- Prisma validation errors are logged with their message (could echo arguments); log name/code only in production.
+- §12 least-privilege DB users and §14 CI / Dependabot are not set up yet (Phase 12).
+- SECURITY.md §10 CSP list is missing `https://*.videodelivery.net` (connect-src) and `https://www.youtube.com` (frame-src) that the code allows.
+
+## Phase 12 — Deployment ⛔ (needs Hostinger plan details)
+
+- ☐ Hosting inspection (DEPLOYMENT.md §1)
+- ☐ Production services configured, env set
+- ☐ Migrations, admin creation, HTTPS, backups + restore drill, monitoring, smoke tests
+
+---
+
+## Open decisions (owner)
+
+| #   | Decision                                                                           | Needed by                                               | Recommendation                                                              |
+| --- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
+| D1  | Hostinger plan type (VPS / Business / Cloud / shared)                              | Phase 12 (affects Phase 3 runtime target only slightly) | KVM VPS                                                                     |
+| D2  | Brand name, domain, logo                                                           | Phase 5 UI (placeholder until then)                     | —                                                                           |
+| D3  | GST tax invoices required?                                                         | Before Phase 8                                          | If yes, add invoice fields/numbering in Phase 8                             |
+| D4  | Email provider                                                                     | Phase 4 (console provider works until then)             | Resend or Brevo (simple API, free tier); SMTP fallback                      |
+| D5  | Object storage for PDFs                                                            | Phase 7                                                 | Cloudflare R2 (same vendor as Stream, no egress fees)                       |
+| D6  | Refund → enrollment default (full refund revokes, partial keeps)                   | Phase 8                                                 | As stated                                                                   |
+| D7  | Unverified email may browse but not buy                                            | Phase 4                                                 | Yes                                                                         |
+| D8  | Register with existing email: explicit "already registered" error vs. silent email | Phase 4                                                 | Explicit error (better UX; small enumeration risk mitigated by rate limits) |
+| D9  | UI language: English only?                                                         | Phase 3                                                 | English only for now                                                        |
+| D10 | Should admins be exempt from the device limit? (SECURITY.md §3 has no exception)   | Before launch                                           | No (current behaviour): admins recover via the device-reset email           |
+
+## Blockers summary
+
+- **Hosting:** unknown plan — cannot confirm Node support, cron, persistent disk, Node version. Development is not blocked; production deployment is.
+- **Cloudflare Stream credentials** (account ID, API token, customer code, signing key, webhook secret) — needed only for Phase 6 manual verification; code uses mock until then.
+- **Razorpay test keys + webhook secret** — needed for Phase 8 manual verification.
+- **Email provider account + verified domain** — needed for real email delivery.
+- **R2/S3 bucket** — needed for production resource storage.

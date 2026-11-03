@@ -1,0 +1,68 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens. Every colour in the app comes from here, so the brand can be changed in one place.
+ * Tailwind exposes each token as utilities: bg-primary, text-ink, border-border, …
+ */
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --color-primary: #6326e1;
+  --color-primary-hover: #521dc0;
+  --color-primary-light: #f0e9ff;
+  --color-secondary: #2a52be;
+  --color-secondary-light: #e8eefb;
+  --color-background: #f7f7fb;
+  --color-surface: #ffffff;
+  --color-ink: #172033;
+  --color-muted: #667085;
+  --color-border: #e4e7ec;
+  --color-success: #146c35;
+  --color-success-light: #e8f6ed;
+  --color-danger: #d92d20;
+  --color-danger-hover: #b42318;
+  --color-danger-light: #fef3f2;
+  --color-warning: #b54708;
+  --color-warning-light: #fffaeb;
+
+  --container-content: 76rem;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background font-sans text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Printing (the certificate page): only the page content, landscape, no app chrome. Elements
+   with `print:hidden` (sidebar, top bar, buttons) are left out by Tailwind's print variant. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+
+  body {
+    background: #fff;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

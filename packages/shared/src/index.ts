@@ -16,4 +16,5 @@ export * from './schemas/quizzes.js';
 export * from './schemas/reports.js';
 export * from './schemas/videos.js';
 export * from './utils/money.js';
+export * from './utils/web-routes.js';
 export * from './utils/youtube.js';

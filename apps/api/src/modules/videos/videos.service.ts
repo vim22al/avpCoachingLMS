@@ -20,6 +20,7 @@ import type {
   VideoProvider,
 } from '../../providers/video/index.js';
 import { AppError } from '../../utils/app-error.js';
+import { isRetryableWebhook } from '../../utils/webhook-events.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
 import { isUniqueViolation, notFound, validationError } from '../courses/course-helpers.js';
@@ -388,10 +389,10 @@ export function createVideoService({ prisma, provider, logger, env }: VideoServi
           where: {
             provider_eventId: { provider: 'CLOUDFLARE_STREAM', eventId: event.eventKey },
           },
-          select: { id: true, attempts: true, status: true },
+          select: { id: true, attempts: true, status: true, receivedAt: true },
         });
-        // A retry of a delivery that failed earlier is processed again.
-        if (existing.status !== 'FAILED') return 'duplicate';
+        // A retry of a delivery that failed (or never finished) earlier is processed again.
+        if (!isRetryableWebhook(existing)) return 'duplicate';
         record = existing;
       }
 

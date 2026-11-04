@@ -1,3 +1,4 @@
+import { isWebAppRoute } from '@avp/shared';
 import type { PrismaClient } from '../../lib/prisma.js';
 import type { StorageProvider } from '../../providers/storage/index.js';
 import type { SiteService } from '../content/site.service.js';
@@ -8,7 +9,8 @@ import { publicDetailWhere, publicListWhere } from '../courses/public-projection
 // index.html by middleware/web-app.ts, plus /sitemap.xml and /robots.txt. Only PUBLISHED content
 // is described: published + PUBLIC courses and published pages. An UNLISTED course gets its
 // real title (link previews work for people it is shared with) but `noindex`, and it is never in
-// the sitemap. Unknown, draft or archived slugs answer 404 with `noindex`.
+// the sitemap. Unknown, draft or archived slugs answer 404 with `noindex`, and so does any path
+// the web app has no page for (WEB_APP_ROUTES in @avp/shared).
 
 export interface PageMeta {
   status: 200 | 404;
@@ -181,6 +183,8 @@ export function createSeoService({ prisma, storage, siteService, appUrl }: SeoSe
         };
       }
 
+      // The SPA would only show its "not found" page: say so to crawlers too (no soft 404).
+      if (!isWebAppRoute(path)) return notFoundMeta();
       const lower = path.toLowerCase();
       const isPrivate = NOINDEX_PREFIXES.some(
         (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),

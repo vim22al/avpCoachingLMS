@@ -9,7 +9,7 @@ import type {
   VideoUploadResponse,
 } from '@avp/shared';
 import { MOCK_STREAM_WEBHOOK_SECRET } from '../src/providers/video/mock-video-provider.js';
-import { signStreamWebhook } from '../src/providers/video/stream-webhook.js';
+import { signStreamWebhook, verifyStreamWebhook } from '../src/providers/video/stream-webhook.js';
 import {
   API,
   createTestUser,
@@ -356,6 +356,39 @@ describe('Cloudflare Stream webhook', () => {
     });
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ status: 'PROCESSED', attempts: 1 });
+  });
+
+  it('processes again a notification whose first delivery never finished', async () => {
+    const upload = await addUpload();
+    const uid = await providerIdOf(upload.video.id);
+    video.setState(uid, { status: 'READY', durationSeconds: 42 });
+    const time = Math.floor(Date.now() / 1000);
+    const body = { uid, status: { state: 'ready' } };
+    // The key the server derives for this delivery, left RECEIVED as if a run stopped mid-way.
+    const raw = Buffer.from(JSON.stringify(body));
+    const { eventKey } = verifyStreamWebhook(
+      MOCK_STREAM_WEBHOOK_SECRET,
+      raw,
+      signStreamWebhook(MOCK_STREAM_WEBHOOK_SECRET, time, raw),
+      new Date(),
+    );
+    await prisma.webhookEvent.create({
+      data: {
+        provider: 'CLOUDFLARE_STREAM',
+        eventId: eventKey,
+        eventType: 'video.ready',
+        payload: { uid, state: 'ready' },
+        receivedAt: new Date(Date.now() - 10 * 60_000),
+      },
+    });
+
+    expectStatus(await sendWebhook(body, { time }), 200);
+    const event = await prisma.webhookEvent.findFirstOrThrow({
+      where: { provider: 'CLOUDFLARE_STREAM', eventId: eventKey },
+    });
+    expect(event).toMatchObject({ status: 'PROCESSED', attempts: 1 });
+    const row = await prisma.videoAsset.findUniqueOrThrow({ where: { id: upload.video.id } });
+    expect(row.status).toBe('READY');
   });
 
   it('records notifications for unknown videos as ignored', async () => {

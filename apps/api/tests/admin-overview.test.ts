@@ -346,4 +346,43 @@ describe('GET /admin/overview', () => {
     );
     expectError(await call(admin, 'get', '/admin/overview?extra=1'), 400, 'VALIDATION_ERROR');
   });
+
+  it('lists paid orders without an enrollment until one exists (not range-bound)', async () => {
+    // Paid in 2099, so it is the newest such order whatever else the database holds.
+    const fresh = await order({
+      total: 9_900,
+      status: 'PAID',
+      createdAt: '2099-01-01T00:00:00Z',
+      paidAt: '2099-01-01T00:00:00Z',
+      payment: { status: 'PAID', capturedAt: '2099-01-01T00:00:00Z' },
+    });
+    const listed = (await overview('?from=2001-03-01&to=2001-03-31')).paidWithoutEnrollment;
+    expect(listed.orders[0]?.id).toBe(fresh.orderId);
+    // O1, O2, O5, O6 and O7 hold money without an enrollment too; O3 (refunded), O4 (failed)
+    // and O8 (pending) never count.
+    expect(listed.count).toBeGreaterThanOrEqual(6);
+    for (const item of listed.orders) {
+      expect(['PAID', 'PARTIALLY_REFUNDED']).toContain(item.status);
+    }
+
+    const { courseId } = await fx.course();
+    const enrollment = await prisma.enrollment.create({
+      data: {
+        userId: users.s1,
+        courseId,
+        orderId: fresh.orderId,
+        source: 'PURCHASE',
+        // Any enrollment from the order settles it, even one that has ended since.
+        status: 'EXPIRED',
+        enrolledAt: at('2099-01-01T00:00:00Z'),
+      },
+    });
+    try {
+      const after = (await overview('?from=2001-03-01&to=2001-03-31')).paidWithoutEnrollment;
+      expect(after.count).toBe(listed.count - 1);
+      expect(after.orders.map((item) => item.id)).not.toContain(fresh.orderId);
+    } finally {
+      await prisma.enrollment.delete({ where: { id: enrollment.id } });
+    }
+  });
 });

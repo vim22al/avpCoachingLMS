@@ -102,6 +102,13 @@ export interface AdminOverview {
   };
   /** Metrics of PRD §5 that are deliberately not computed. */
   notComputed: string[];
+  /**
+   * Orders that hold money (PAID or PARTIALLY_REFUNDED) but never produced an enrollment: the
+   * student paid and got no access from that order — e.g. a second payment for a course they
+   * already had, or a course whose access period ended before the payment was captured. An
+   * admin refunds or enrolls them by hand. Not range-bound; `orders` is the newest few.
+   */
+  paidWithoutEnrollment: { count: number; orders: AdminOrderListItem[] };
   /** Newest orders (any status), not range-bound. */
   recentOrders: AdminOrderListItem[];
   /** Newest student accounts, not range-bound. */

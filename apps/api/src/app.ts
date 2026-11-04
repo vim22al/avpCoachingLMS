@@ -7,6 +7,7 @@ import type { Env } from './config/env.js';
 import type { PrismaClient } from './lib/prisma.js';
 import { csrfProtection } from './middleware/csrf.js';
 import { apiNotFound, errorHandler } from './middleware/error-handler.js';
+import { untrustedProxyWarning } from './middleware/proxy-check.js';
 import { globalApiLimiter, type RateLimitConfig } from './middleware/rate-limit.js';
 import { requestLogger } from './middleware/request-logger.js';
 import { sessionLoader } from './middleware/session.js';
@@ -107,6 +108,7 @@ export function createApp({
 
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
+  if (isProduction && env.TRUST_PROXY_HOPS === 0) app.use(untrustedProxyWarning(logger));
 
   const rateLimit: RateLimitConfig = { enabled: env.RATE_LIMIT_ENABLED };
   const cookies = createAuthCookies(env);

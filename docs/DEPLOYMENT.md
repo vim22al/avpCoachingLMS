@@ -28,7 +28,7 @@ Decision rule: see ARCHITECTURE.md §9. VPS is the recommended target.
 Internet → Nginx (TLS, gzip, static cache headers, 50 MB body limit for resource uploads)
          → Node 22/24 LTS process (systemd or PM2) :3000  — serves /api/v1 + SPA
          → MySQL 8 (localhost, app user least-privilege)
-Cron (systemd timers) → node apps/api/dist/jobs/run.js <job>
+Cron (systemd timers) → npm run jobs:<job>:dist   (in apps/api; runs dist/cli/<job>.js)
 External: Cloudflare Stream, Razorpay, email provider, Cloudflare R2
 ```
 
@@ -41,7 +41,7 @@ External: Cloudflare Stream, Razorpay, email provider, Cloudflare R2
 
 ## 4. Environment
 
-`.env.example` (created in Phase 3) will contain only the variables the implementation uses. Planned set:
+`.env.example` lists every variable the API reads, with comments; `apps/api/src/config/env.ts` validates them at startup. Production refuses to start when a required value is missing or a development-only option is chosen: `TRUST_PROXY_HOPS` must be set (1 behind Nginx), and `EMAIL_PROVIDER` needs a real provider, which does not exist yet (D4). The set planned in Phase 2 (kept for reference; `FRONTEND_URL`, `EMAIL_API_KEY`/`SMTP_*` and `JOBS_TRIGGER_SECRET` are not implemented):
 
 ```
 NODE_ENV, PORT, APP_URL, FRONTEND_URL, CORS_ALLOWED_ORIGINS, COOKIE_DOMAIN, TRUST_PROXY_HOPS

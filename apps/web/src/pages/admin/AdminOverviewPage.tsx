@@ -119,6 +119,39 @@ function Kpis({ data }: { data: AdminOverview }) {
   );
 }
 
+/** Orders that took money but gave no course access: a to-do list shown above the figures. */
+function PaidWithoutEnrollment({ data }: { data: AdminOverview['paidWithoutEnrollment'] }) {
+  if (data.count === 0) return null;
+  return (
+    <Alert
+      variant="warning"
+      title={`${count(data.count)} paid order${data.count === 1 ? '' : 's'} without course access`}
+    >
+      <p>
+        The student paid, but no enrollment was created from the order (for example a second payment
+        for a course they already had). Refund the payment or enroll the student by hand.
+      </p>
+      <ul className="mt-2 flex flex-col gap-1">
+        {data.orders.map((order) => (
+          <li key={order.id}>
+            <Link
+              to={`/admin/orders/${encodeURIComponent(order.id)}`}
+              className="font-semibold text-primary hover:underline"
+            >
+              {order.orderNumber}
+            </Link>{' '}
+            · {order.user.name} ·{' '}
+            <span className="tabular-nums">{formatPaise(order.totalPaise)}</span>
+          </li>
+        ))}
+      </ul>
+      {data.count > data.orders.length && (
+        <p className="mt-2 text-muted">Showing the newest {data.orders.length}.</p>
+      )}
+    </Alert>
+  );
+}
+
 function RecentLists({ data }: { data: AdminOverview }) {
   return (
     <div className="grid gap-6 lg:grid-cols-2">
@@ -230,6 +263,7 @@ export function AdminOverviewPage() {
           className={cn('flex flex-col gap-8', overview.isPlaceholderData && 'opacity-60')}
           aria-busy={overview.isPlaceholderData || undefined}
         >
+          <PaidWithoutEnrollment data={overview.data.paidWithoutEnrollment} />
           <Kpis data={overview.data} />
           {overview.data.notComputed.length > 0 && (
             <Alert variant="info" title="Not computed">

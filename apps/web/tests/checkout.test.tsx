@@ -183,7 +183,9 @@ describe('checkout page', () => {
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Pay ₹2,999' }));
 
-    expect(await screen.findByText('Confirming your payment…')).toBeInTheDocument();
+    // A passing state, replaced as soon as the order is PAID: finding it is the check (asserting
+    // on the element afterwards races with that re-render).
+    await screen.findByText('Confirming your payment…');
     expect(
       await screen.findByRole('heading', { name: 'Payment successful' }, { timeout: 5000 }),
     ).toBeInTheDocument();

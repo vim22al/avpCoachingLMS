@@ -40,6 +40,7 @@ export function overview(overrides: Partial<AdminOverview> = {}): AdminOverview 
     enrollments: { newEnrollments: 5, bySource: { PURCHASE: 2, FREE: 2, MANUAL: 1 } },
     students: { newStudents: 7, activeLearners: 4, totalStudents: 40, suspendedStudents: 1 },
     notComputed: ['settlement'],
+    paidWithoutEnrollment: { count: 0, orders: [] },
     recentOrders: [adminOrderItem()],
     recentSignups: [
       {

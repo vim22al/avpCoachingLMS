@@ -5,7 +5,7 @@ Status: Draft v0.1 (proposed — becomes `apps/api/prisma/schema.prisma` in Phas
 ## 1. Conventions
 
 - Primary keys: `String @id @default(uuid(7))` (time-ordered UUIDv7 → good index locality), stored as `CHAR(36)`. IDs are opaque but **never** used as authorization.
-- Human-facing numbers: `Order.orderNumber` (`ORD-2026-000123`), `Certificate.certificateNumber` (random, unguessable).
+- Human-facing numbers: `Order.orderNumber` (`ORD-2026-7F3K9QX2`: random, so orders cannot be guessed or counted), `Certificate.certificateNumber` (random, unguessable).
 - Timestamps: `DateTime @db.DateTime(3)` in UTC; `createdAt @default(now())`, `updatedAt @updatedAt`.
 - Money: `Int` **paise** (max ≈ ₹2.1 crore per value — ample for course prices). Aggregations done in SQL and returned as strings/BigInt-safe numbers. Never floats.
 - Soft lifecycle instead of deletes for anything referenced by financial or learning history (`status`, `archivedAt`).

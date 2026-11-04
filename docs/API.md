@@ -143,15 +143,15 @@ Status: Draft v0.1 · Base path: `/api/v1` · Format: JSON (UTF-8)
 
 **Dashboard & reports**
 
-| Method | Path                               | Notes                                     |
-| ------ | ---------------------------------- | ----------------------------------------- |
-| GET    | `/admin/overview`                  | KPIs per PRD §5, `?from&to`               |
-| GET    | `/admin/reports/revenue`           | `?from&to&groupBy=day\|week\|month`       |
-| GET    | `/admin/reports/enrollments`       | same params                               |
-| GET    | `/admin/reports/courses`           | popularity + completion, paginated        |
-| GET    | `/admin/reports/students/activity` | paginated                                 |
-| GET    | `/admin/reports/refunds`           |                                           |
-| GET    | `/admin/exports/orders.csv`        | Streams CSV; formula-injection-safe cells |
+| Method | Path                               | Notes                                                                                                                  |
+| ------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/admin/overview`                  | KPIs per PRD §5, `?from&to`; also `paidWithoutEnrollment` (orders that took money but gave no access; not range-bound) |
+| GET    | `/admin/reports/revenue`           | `?from&to&groupBy=day\|week\|month`                                                                                    |
+| GET    | `/admin/reports/enrollments`       | same params                                                                                                            |
+| GET    | `/admin/reports/courses`           | popularity + completion, paginated                                                                                     |
+| GET    | `/admin/reports/students/activity` | paginated                                                                                                              |
+| GET    | `/admin/reports/refunds`           |                                                                                                                        |
+| GET    | `/admin/exports/orders.csv`        | Streams CSV; formula-injection-safe cells                                                                              |
 
 **Students**
 

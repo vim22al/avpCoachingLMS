@@ -5,6 +5,7 @@ import { presetRange } from '../src/features/admin-overview/range';
 import { ADMIN, mockApi, signedInAs } from './helpers/api';
 import { overview, studentDetail, studentItem } from './helpers/admin';
 import { adminCourse, paginated } from './helpers/courses';
+import { adminOrderItem } from './helpers/payments';
 import { renderRoute } from './helpers/render';
 
 describe('admin overview', () => {
@@ -26,10 +27,38 @@ describe('admin overview', () => {
       'href',
       '/admin/students/user-2',
     );
+    // Every paid order gave access: no warning.
+    expect(screen.queryByText(/without course access/)).not.toBeInTheDocument();
     // Default range: the last 30 IST days.
     const first = api.callsTo('GET', '/admin/overview')[0]!;
     expect(first.query.get('from')).toBe(presetRange('30d').from);
     expect(first.query.get('to')).toBe(presetRange('30d').to);
+  });
+
+  it('warns about paid orders that gave no course access', async () => {
+    mockApi({
+      ...signedInAs(ADMIN),
+      'GET /admin/overview': {
+        body: {
+          data: overview({
+            paidWithoutEnrollment: {
+              count: 9,
+              orders: [adminOrderItem({ id: 'ord-late', orderNumber: 'ORD-2026-LATE2345' })],
+            },
+          }),
+        },
+      },
+    });
+    renderRoute('/admin');
+
+    expect(
+      await screen.findByText('9 paid orders without course access', {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'ORD-2026-LATE2345' })).toHaveAttribute(
+      'href',
+      '/admin/orders/ord-late',
+    );
+    expect(screen.getByText('Showing the newest 1.')).toBeInTheDocument();
   });
 
   it('reloads the figures for another range', async () => {

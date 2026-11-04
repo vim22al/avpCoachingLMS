@@ -2,8 +2,9 @@ import { defineConfig, devices } from '@playwright/test';
 import { E2E_API_LOG, E2E_API_PORT, E2E_WEB_PORT } from './e2e/env';
 
 // Runs against its own API and Vite servers (ports 3100/5180) and its own database, lms_e2e,
-// which `npm run e2e:server` wipes and sets up on every run — the dev servers and lms_dev are
-// never touched. Needs MySQL running (`npm run db:up`) and Playwright browsers installed.
+// which `npm run e2e:server` migrates and seeds on every run (never wiped: tests use unique
+// names) — the dev servers and lms_dev are never touched. Needs MySQL running
+// (`npm run db:up`) and Playwright browsers installed.
 export default defineConfig({
   testDir: './e2e',
   // Tests share one database and build on each other's data (one admin, one course per test).

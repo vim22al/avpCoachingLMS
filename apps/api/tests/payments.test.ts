@@ -5,6 +5,7 @@ import type {
   AdminCoupon,
   AdminCouponListResponse,
   AdminOrderDetail,
+  AdminOverview,
   AdminOrderListResponse,
   AdminPaymentListResponse,
   CheckoutOrder,
@@ -477,6 +478,41 @@ describe('POST /webhooks/razorpay', () => {
     expect(row.enrollments).toHaveLength(1);
   });
 
+  it('processes again a delivery that never finished, not one still in progress', async () => {
+    const course = await paidCourse();
+    const order = await placeOrder('alice', course.courseId);
+    const { payment } = gateway.simulatePayment(gatewayOrderIdOf(order));
+    // A row left RECEIVED by an earlier delivery, as if the process had stopped mid-way.
+    const recorded = (eventId: string, minutesAgo: number) =>
+      prisma.webhookEvent.create({
+        data: {
+          provider: 'RAZORPAY',
+          eventId,
+          eventType: 'payment.captured',
+          payload: {},
+          receivedAt: new Date(Date.now() - minutesAgo * 60_000),
+        },
+      });
+
+    // Recorded a moment ago: the first delivery is probably still being processed.
+    const busyId = `evt_busy_${randomUUID().slice(0, 8)}`;
+    await recorded(busyId, 0);
+    expectStatus(await sendWebhook('payment.captured', { payment }, { eventId: busyId }), 200);
+    expect((await orderRow(order.orderId)).status).toBe('PENDING');
+
+    // Recorded ten minutes ago and never finished: the retry does the work.
+    const stuckId = `evt_stuck_${randomUUID().slice(0, 8)}`;
+    await recorded(stuckId, 10);
+    expectStatus(await sendWebhook('payment.captured', { payment }, { eventId: stuckId }), 200);
+    const event = await prisma.webhookEvent.findFirstOrThrow({
+      where: { provider: 'RAZORPAY', eventId: stuckId },
+    });
+    expect(event).toMatchObject({ status: 'PROCESSED', attempts: 1 });
+    const row = await orderRow(order.orderId);
+    expect(row.status).toBe('PAID');
+    expect(row.enrollments).toHaveLength(1);
+  });
+
   it('records and ignores events for unknown orders', async () => {
     const stray: GatewayPayment = {
       id: `pay_stray${randomUUID().slice(0, 8)}`,
@@ -579,6 +615,33 @@ describe('POST /webhooks/razorpay', () => {
     expect(row.status).toBe('PAID');
     expect(row.payments[0]!.status).toBe('PAID');
     expect(row.enrollments).toHaveLength(1);
+  });
+
+  it('keeps a late second payment for a course the student has, and flags it', async () => {
+    const course = await paidCourse();
+    const abandoned = await placeOrder('erin', course.courseId);
+    // A new checkout for the same course cancels the first order; the new one gets paid.
+    const order = await placeOrder('erin', course.courseId);
+    expect((await orderRow(abandoned.orderId)).status).toBe('CANCELLED');
+    const paid = gateway.simulatePayment(gatewayOrderIdOf(order));
+    expectStatus(await verify('erin', order, paid.payment, paid.signature), 200);
+
+    // The first attempt is captured after all (e.g. a UPI payment that looked failed).
+    const late = gateway.simulatePayment(gatewayOrderIdOf(abandoned)).payment;
+    expectStatus(await sendWebhook('payment.captured', { payment: late }), 200);
+
+    const row = await orderRow(abandoned.orderId);
+    expect(row.status).toBe('PAID');
+    expect(row.payments.map((p) => p.status)).toEqual(['PAID']);
+    expect(row.enrollments).toHaveLength(0);
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.paid_without_enrollment', entityId: abandoned.orderId },
+    });
+    expect(audit?.metadata).toEqual({ courseId: course.courseId, code: 'ALREADY_ENROLLED' });
+    const res = expectStatus(await call(agents.admin!, 'get', '/admin/overview'), 200);
+    const { paidWithoutEnrollment } = (res.body as { data: AdminOverview }).data;
+    expect(paidWithoutEnrollment.orders.map((o) => o.id)).toContain(abandoned.orderId);
+    expect(paidWithoutEnrollment.orders.map((o) => o.id)).not.toContain(order.orderId);
   });
 });
 

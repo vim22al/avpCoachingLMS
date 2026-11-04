@@ -87,7 +87,19 @@ const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     APP_URL: z.url(),
     CORS_ALLOWED_ORIGINS: commaSeparatedOrigins,
-    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    // Reverse proxies in front of Node (Nginx = 1). Client IPs — and so every per-IP rate limit
+    // — depend on it, so production must state it; elsewhere an empty value means 0.
+    TRUST_PROXY_HOPS: z
+      .string()
+      .optional()
+      .transform((value) => value?.trim() || undefined)
+      .pipe(
+        z
+          .string()
+          .regex(/^[0-5]$/, 'must be a whole number from 0 to 5')
+          .transform(Number)
+          .optional(),
+      ),
     LOG_LEVEL: z
       .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'])
       .default('info'),
@@ -225,6 +237,15 @@ const envSchema = z
       ctx.addIssue({ code: 'custom', path: ['APP_URL'], message: 'must use https in production' });
     }
     if (env.NODE_ENV === 'production') {
+      if (env.TRUST_PROXY_HOPS === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['TRUST_PROXY_HOPS'],
+          message:
+            'must be set in production: 1 behind one reverse proxy such as Nginx, ' +
+            '0 only when Node faces the internet directly',
+        });
+      }
       if (!env.SESSION_SECRET || env.SESSION_SECRET === DEV_SESSION_SECRET) {
         ctx.addIssue({
           code: 'custom',
@@ -269,7 +290,11 @@ const envSchema = z
       }
     }
   })
-  .transform((env) => ({ ...env, SESSION_SECRET: env.SESSION_SECRET ?? DEV_SESSION_SECRET }));
+  .transform((env) => ({
+    ...env,
+    SESSION_SECRET: env.SESSION_SECRET ?? DEV_SESSION_SECRET,
+    TRUST_PROXY_HOPS: env.TRUST_PROXY_HOPS ?? 0,
+  }));
 
 export type Env = z.infer<typeof envSchema>;
 

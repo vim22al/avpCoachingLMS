@@ -12,6 +12,7 @@ import {
   type VerifiedPaymentWebhook,
 } from '../../providers/payment/index.js';
 import { AppError } from '../../utils/app-error.js';
+import { isRetryableWebhook } from '../../utils/webhook-events.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
 import { isUniqueViolation, notFound } from '../courses/course-helpers.js';
@@ -104,7 +105,8 @@ async function hasLivePayment(tx: Tx, orderId: string): Promise<boolean> {
  * Marks an order PAID inside the caller's transaction: confirms the coupon and enrolls the
  * student (source PURCHASE). Enrollment is idempotent per order. If the student cannot be
  * enrolled (e.g. they already have access through another order), the money stays recorded and
- * the problem is logged for an admin to refund.
+ * the problem is logged and audit-logged; the admin overview lists such orders ("paid without
+ * enrollment") until someone refunds or enrolls them.
  */
 export async function fulfilOrder(
   tx: Tx,
@@ -139,6 +141,13 @@ export async function fulfilOrder(
         { orderId: order.id, courseId: item.courseId, code: err.code },
         'payment.paid_without_enrollment',
       );
+      await recordAudit(tx, {
+        actorUserId: null,
+        action: 'payment.paid_without_enrollment',
+        entityType: 'Order',
+        entityId: order.id,
+        metadata: { courseId: item.courseId, code: err.code },
+      });
     }
   }
 }
@@ -523,8 +532,9 @@ export function createPaymentService({
 
     /**
      * A verified Razorpay webhook (POST /webhooks/razorpay). Recorded once per event id;
-     * duplicates are skipped, a delivery that failed earlier is processed again. Events for
-     * unknown orders/refunds and unhandled event types are recorded as IGNORED.
+     * duplicates are skipped, a delivery that failed earlier — or never finished, e.g. the
+     * process restarted mid-way — is processed again. Events for unknown orders/refunds and
+     * unhandled event types are recorded as IGNORED.
      */
     async handleWebhook(
       event: VerifiedPaymentWebhook,
@@ -548,9 +558,9 @@ export function createPaymentService({
         if (!isUniqueViolation(err)) throw err;
         const existing = await prisma.webhookEvent.findUniqueOrThrow({
           where: { provider_eventId: { provider: 'RAZORPAY', eventId: event.eventId } },
-          select: { id: true, attempts: true, status: true },
+          select: { id: true, attempts: true, status: true, receivedAt: true },
         });
-        if (existing.status !== 'FAILED') return 'duplicate';
+        if (!isRetryableWebhook(existing)) return 'duplicate';
         record = existing;
       }
 

@@ -40,6 +40,25 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...VALID, NODE_ENV: 'production' })).toThrow(/APP_URL/);
   });
 
+  it('reads TRUST_PROXY_HOPS, which production must state explicitly', () => {
+    expect(parseEnv({ ...VALID, TRUST_PROXY_HOPS: '1' }).TRUST_PROXY_HOPS).toBe(1);
+    expect(parseEnv({ ...VALID, TRUST_PROXY_HOPS: ' ' }).TRUST_PROXY_HOPS).toBe(0);
+    expect(() => parseEnv({ ...VALID, TRUST_PROXY_HOPS: '9' })).toThrow(/TRUST_PROXY_HOPS/);
+    const production = { ...VALID, NODE_ENV: 'production', APP_URL: 'https://learn.example.com' };
+    const problems = (source: Record<string, string>) => {
+      try {
+        parseEnv(source);
+        return '';
+      } catch (err) {
+        return (err as EnvValidationError).problems.join('\n');
+      }
+    };
+    expect(problems(production)).toMatch(/TRUST_PROXY_HOPS: must be set in production/);
+    expect(problems({ ...production, TRUST_PROXY_HOPS: '' })).toMatch(/TRUST_PROXY_HOPS/);
+    expect(problems({ ...production, TRUST_PROXY_HOPS: '1' })).not.toMatch(/TRUST_PROXY_HOPS/);
+    expect(problems({ ...production, TRUST_PROXY_HOPS: '0' })).not.toMatch(/TRUST_PROXY_HOPS/);
+  });
+
   it('rejects non-MySQL database URLs without echoing the value', () => {
     try {
       parseEnv({ ...VALID, DATABASE_URL: 'postgres://user:super-secret-password@host/db' });

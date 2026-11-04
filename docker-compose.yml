@@ -10,8 +10,9 @@ services:
       MYSQL_DATABASE: lms_dev
       MYSQL_USER: lms
       MYSQL_PASSWORD: lms_dev_only
+    # This machine only: the dev passwords above must not be reachable from the local network.
     ports:
-      - '3306:3306'
+      - '127.0.0.1:3306:3306'
     command: ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_0900_ai_ci']
     volumes:
       - mysql-data:/var/lib/mysql

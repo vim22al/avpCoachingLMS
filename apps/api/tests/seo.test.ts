@@ -133,6 +133,21 @@ describe('SEO metadata in index.html', () => {
     // Static assets are still served as files.
     expectStatus(await request(app).get('/assets/app.js'), 200);
   });
+
+  it('answers 404 for paths the web app has no page for (no soft 404s)', async () => {
+    for (const path of ['/no-such-page', '/courses/x/extra', '/learn', '/blog/2026/hello']) {
+      const res = await request(app).get(path);
+      expect(res.status, path).toBe(404);
+      expect(titleOf(res.text), path).toBe('Page not found | AVP Learning');
+      expect(res.text).toContain('<meta name="robots" content="noindex" />');
+      expect(res.text).toContain('<div id="root"></div>');
+      expect(res.headers['cache-control']).toBe('no-cache');
+    }
+    // Real pages, whatever their case or trailing slash, are still pages.
+    for (const path of ['/contact', '/Contact/', '/verify/CERT-AAAA', '/dashboard/x/y']) {
+      expectStatus(await request(app).get(path), 200);
+    }
+  });
 });
 
 describe('sitemap and robots', () => {

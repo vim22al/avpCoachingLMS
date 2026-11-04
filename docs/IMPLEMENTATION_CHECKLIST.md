@@ -171,13 +171,39 @@ Legend: ☐ todo · ☑ done · ⛔ blocked (needs decision/credential)
 
 **Open items from the security review (owner/Phase 12):**
 
-- `TRUST_PROXY_HOPS` has no production check: behind Nginx it must be 1, or every visitor shares one rate-limit bucket. Set and verify during deployment (log `req.ip`).
+- ☑ `TRUST_PROXY_HOPS` is now required in production, and a warning is logged once if it is 0 while requests come through a proxy (review of 2026-11-03). Still verify `req.ip` during deployment (behind Nginx it must be 1).
 - Per-email recovery limit (3/hour) is shared by all callers, so someone can use up a victim's forgot-password quota. Option: answer 204 silently instead of 429.
 - Razorpay webhook de-dup uses the `x-razorpay-event-id` header (not signed); a replay with a new id is a no-op thanks to the state machine. Optional: also de-dup on a body hash.
 - Image resources get the 50 MB resource limit, not 5 MB (admin-only, re-encoded).
 - Prisma validation errors are logged with their message (could echo arguments); log name/code only in production.
 - §12 least-privilege DB users and §14 CI / Dependabot are not set up yet (Phase 12).
-- SECURITY.md §10 CSP list is missing `https://*.videodelivery.net` (connect-src) and `https://www.youtube.com` (frame-src) that the code allows.
+- ☑ SECURITY.md §10 CSP list now matches the code (review of 2026-11-03).
+
+## Review after Phase 11 (2026-11-03)
+
+Full code review and gate on the baseline: typecheck, lint, Prettier, 1 138 tests (shared 162, API 644, web 332), build and `npm audit --omit=dev` (0 vulnerabilities) all pass. The baseline is the repository's first commit.
+
+**Fixed:**
+
+- ☑ A payment that is captured but cannot enroll the student (e.g. a late capture of an abandoned order for a course the student bought again) is audit-logged as `payment.paid_without_enrollment`, and the admin overview lists such orders ("paid orders without course access") until someone refunds or enrolls them. Before, only a log line recorded it.
+- ☑ A webhook delivery left RECEIVED (the process stopped mid-way, e.g. during a deploy) is processed again when the provider retries it after 5 minutes; before, every retry counted as a duplicate (Razorpay and Cloudflare Stream).
+- ☑ Paths the web app has no page for answer 404 with `noindex` instead of 200 (no soft 404s). The page list is `WEB_APP_ROUTES` in `@avp/shared`; a web test keeps it equal to the router.
+- ☑ `TRUST_PROXY_HOPS` required in production (see the security items above).
+- ☑ Flaky web test fixed: the checkout test asserted on the passing "Confirming your payment…" element after finding it, which failed whenever the page had already moved on.
+- ☑ Local MySQL listens on 127.0.0.1 only (run `npm run db:up` once to recreate the container); `.env.example` lists `HSTS_INCLUDE_SUBDOMAINS`; README, ARCHITECTURE, DEPLOYMENT, DATABASE and API docs brought in line with the code.
+
+Gate after the fixes (2026-11-04): typecheck, lint, Prettier, 1 155 tests (shared 166, API 654, web 335) and build pass. E2E was not re-run.
+
+**Still open (owner decisions or later work):**
+
+- No production email provider yet (D4): with `NODE_ENV=production` the API refuses to start until one is added.
+- Rate limits and shared IPs: register allows 5 / hour per IP, which a class registering on one Wi-Fi (or a mobile carrier's shared IP) can hit; about 75 students watching at once on one IP reach the global 300 / min through progress reports alone. Raising the register limit also weakens D8's enumeration guard, so decide with real traffic.
+- Razorpay Checkout is closed on the first failed attempt (no retry inside the modal); every retry creates a new order. Revisit with Razorpay test keys.
+- No way to change an account's email address (student or admin).
+- E2E runs against the Vite dev server only; before launch, run a smoke test against the production build served by Express (CSP headers, SEO tags).
+- The production build ships public source maps (`sourcemap: true` in `apps/web/vite.config.ts`).
+- Thumbnails are served through Node from object storage (put a CDN in front); resource uploads are buffered in memory (keep `RESOURCE_MAX_MB` modest on a small VPS).
+- GST invoices (D3); retention for `webhook_events`, `audit_logs` and `notifications` (they only grow).
 
 ## Phase 12 — Deployment ⛔ (needs Hostinger plan details)
 

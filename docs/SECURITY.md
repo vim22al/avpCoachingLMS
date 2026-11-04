@@ -82,9 +82,9 @@ Status: Draft v0.1 · Baseline: OWASP ASVS L2 / OWASP Top 10 (2021+)
 ## 10. HTTP hardening
 
 - `helmet`: HSTS (prod, 1 year, includeSubDomains after domain confirmed), `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`, `frame-ancestors 'none'`.
-- CSP (strict): `default-src 'self'`; `script-src 'self' https://checkout.razorpay.com https://www.youtube.com https://embed.cloudflarestream.com`; `frame-src https://api.razorpay.com https://checkout.razorpay.com https://www.youtube-nocookie.com https://www.youtube.com (only when YouTube privacy mode is off) https://customer-<code>.cloudflarestream.com`; `img-src 'self' data: <storage-domain> https://i.ytimg.com https://*.cloudflarestream.com`; `connect-src 'self' https://*.cloudflarestream.com https://upload.cloudflarestream.com https://*.videodelivery.net https://lumberjack.razorpay.com`. Exact hosts verified against provider docs in Phases 6/8 and tested in a browser.
+- CSP (strict): `default-src 'self'`; `script-src 'self' https://checkout.razorpay.com https://www.youtube.com https://embed.cloudflarestream.com`; `frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.youtube-nocookie.com https://www.youtube.com https://customer-<code>.cloudflarestream.com`; `img-src 'self' data: <storage-domain> https://i.ytimg.com https://*.cloudflarestream.com`; `connect-src 'self' https://*.cloudflarestream.com https://*.videodelivery.net https://lumberjack.razorpay.com` (`*.cloudflarestream.com` covers tus uploads to `upload.cloudflarestream.com`). Exact hosts verified against provider docs in Phases 6/8; still to be checked in a real browser with real provider accounts (Phase 12).
 - `Cache-Control: no-store` on all authenticated responses.
-- `trust proxy` set to the exact hop count of the hosting proxy (for correct client IP in rate limits).
+- `trust proxy` set to the exact hop count of the hosting proxy (`TRUST_PROXY_HOPS`, for correct client IPs in rate limits). Production refuses to start without it, and logs a warning once if it is 0 while requests arrive through a proxy (`X-Forwarded-For`).
 
 ## 11. Rate limiting (`express-rate-limit`)
 

@@ -55,7 +55,7 @@ Public vs private projections are explicit `select` objects (e.g. `publicLessonS
 ## 4. Authentication & sessions
 
 - **Custom DB-backed sessions** (no `express-session`): login creates a 32-byte random token; the cookie holds the token, the DB (`UserSession.tokenHash`) holds its SHA-256. Lookups hash the cookie value. This doubles as the "production session store" and powers device management.
-- Cookie `sid`: `HttpOnly; Secure (prod); SameSite=Lax; Path=/`; idle timeout 7 days (sliding, updated at most once per 5 min), absolute lifetime 30 days. Admin sessions: idle 12 h, absolute 7 days.
+- Cookie `sid`: `HttpOnly; Secure (prod); SameSite=Lax; Path=/`; idle timeout 7 days (sliding, updated at most once a minute), absolute lifetime 30 days. Admin sessions: idle 12 h, absolute 7 days.
 - **CSRF**: per-session random CSRF secret; SPA reads it via `GET /api/v1/auth/csrf` and sends `X-CSRF-Token` on every non-GET request; constant-time compare. Plus `SameSite=Lax` and an `Origin`/`Referer` allow-list check. Webhook routes are exempt (they are signature-verified).
 - Passwords: Argon2id (`@node-rs/argon2`, prebuilt binaries — no node-gyp, matters on shared hosting) with OWASP-recommended parameters (m=19 MiB, t=2, p=1), tuned in Phase 4.
 - Device limit: device cookie `did` (random, HttpOnly, 1 year) → `UserDevice` row (hash). Active devices = devices with ≥1 non-revoked, non-expired session. Details in SECURITY.md §3.
@@ -167,13 +167,13 @@ Admin `POST /admin/payments/:id/refunds { amountPaise, reason, enrollmentAction 
 
 | Interface         | Production impl                                                                | Dev impl                                                                        |
 | ----------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `PaymentGateway`  | Razorpay (`razorpay` SDK)                                                      | `MockPaymentGateway` (tests only; signs with a test secret)                     |
+| `PaymentGateway`  | Razorpay (REST API via `fetch`, no SDK)                                        | `MockPaymentGateway` (tests only; signs with a test secret)                     |
 | `EmailProvider`   | Decision pending (Resend / Brevo / SES / SMTP).                                | `ConsoleEmailProvider` writes to log, flagged DEV ONLY                          |
 | `StorageProvider` | S3-compatible (Cloudflare R2 recommended) via `@aws-sdk/client-s3` + presigner | `LocalDiskStorage` under `apps/api/storage-dev/`, refuses `NODE_ENV=production` |
 
 ## 8. Background work without permanent workers
 
-Shared hosting may not allow long-running background processes, so all background work is **idempotent CLI jobs** (`node dist/jobs/run.js <job>`) triggered by cron (Hostinger hPanel cron, systemd timer, or an external cron calling a secret-protected endpoint as fallback):
+Shared hosting may not allow long-running background processes, so all background work is **idempotent CLI jobs** (`npm run jobs:<job>:dist` in `apps/api`, i.e. `node dist/cli/<job>.js`) triggered by cron (Hostinger hPanel cron, systemd timer, or an external cron calling a secret-protected endpoint as fallback):
 
 | Job                  | Frequency     | Purpose                                                                              |
 | -------------------- | ------------- | ------------------------------------------------------------------------------------ |

@@ -130,8 +130,9 @@ in `apps/api/.env` and set `VIDEO_PROVIDER=cloudflare`.
   npx playwright install chromium
   ```
 
-  E2E tests run on a desktop and a mobile (Pixel 7) Chromium profile. They reuse dev servers that
-  are already running, otherwise they start them for you.
+  E2E tests run on a desktop and a mobile (Pixel 7) Chromium profile. They start their own API
+  and web servers (ports 3100 and 5180) on their own database, `lms_e2e`, so your dev servers and
+  `lms_dev` data are never touched.
 
 More detail: [docs/TESTING.md](docs/TESTING.md).
 
@@ -177,8 +178,12 @@ The project is built phase by phase, and each phase is reviewed before the next 
 - **Phase 5 — Courses:** done
 - **Phase 6 — Video:** built and tested with the mock provider; real Cloudflare Stream check
   waits for credentials
-- **Phases 7–12** (learning, payments, admin, advanced features, hardening, deployment): not
-  started yet
+- **Phase 7 — Student learning:** done
+- **Phase 8 — Payments:** built and tested with the mock gateway; real Razorpay check waits for
+  test keys
+- **Phases 9–11** (admin, advanced features, testing and hardening): done
+- **Phase 12 — Deployment:** not started; needs the hosting plan (D1) and a real email provider
+  (D4) — production refuses the development `console` email provider
 
 See [docs/IMPLEMENTATION_CHECKLIST.md](docs/IMPLEMENTATION_CHECKLIST.md) for the detailed progress
 and the decisions still needed from the owner.

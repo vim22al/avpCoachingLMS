@@ -17,6 +17,8 @@ export default defineConfig({
     },
   },
   build: {
-    sourcemap: true,
+    // Express serves dist/ to everyone, so source maps would publish the original source code.
+    // For a local debugging build: `npx vite build --sourcemap` in apps/web.
+    sourcemap: false,
   },
 });

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { settleBackgroundTasks } from '../src/utils/background-tasks.js';
 import {
@@ -101,23 +102,55 @@ describe('rate limits', () => {
     expect((await post('leads')).status).toBe(400);
   });
 
-  it('forgot-password: 3 per hour per email, and the limit does not depend on the account', async () => {
+  it('forgot-password: 3 emails per hour per address; over that the answer is still 204', async () => {
     const { app, prisma, emails } = appWithLimits();
     const known = emailFor('forgot');
     usedEmails.push(known);
     await createTestUser(prisma, { email: known });
     const agent = newAgent(app);
 
+    // Anyone can use up an address's quota, so its owner asking again must not see an error.
+    // Known and unknown addresses get the same answers.
     for (const email of [known, emailFor('forgot-unknown')]) {
       for (let i = 0; i < 3; i += 1) {
         expect((await postWithCsrf(agent, '/auth/forgot-password', { email })).status).toBe(204);
       }
-      const blocked = await postWithCsrf(agent, '/auth/forgot-password', { email });
-      expect(blocked.status).toBe(429);
-      expect(blocked.body.error.code).toBe('RATE_LIMITED');
+      const over = await postWithCsrf(agent, '/auth/forgot-password', { email });
+      expect(over.status).toBe(204);
+      expect(over.headers['retry-after']).toBeUndefined();
+      expect(over.headers['ratelimit'] ?? '').not.toContain(':email');
     }
     await settleBackgroundTasks();
     expect(emails.to(known)).toHaveLength(3);
+  });
+
+  it('device-reset: the same silent quota per address', async () => {
+    const { app, prisma, emails } = appWithLimits();
+    const known = emailFor('device-reset');
+    usedEmails.push(known);
+    await createTestUser(prisma, { email: known });
+    const agent = newAgent(app);
+
+    for (let i = 0; i < 5; i += 1) {
+      const res = await postWithCsrf(agent, '/auth/device-reset/request', { email: known });
+      expect(res.status).toBe(204);
+    }
+    await settleBackgroundTasks();
+    expect(emails.to(known)).toHaveLength(3);
+  });
+
+  it('forgot-password: 10 per hour per IP, then 429', async () => {
+    const { app } = appWithLimits();
+    const agent = newAgent(app);
+    // A new address each time, so only the IP's bucket fills up.
+    const ask = (label: string) =>
+      postWithCsrf(agent, '/auth/forgot-password', { email: emailFor(label) });
+
+    for (let i = 0; i < 10; i += 1) expect((await ask(`ip-${i}`)).status).toBe(204);
+    const blocked = await ask('ip-10');
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.code).toBe('RATE_LIMITED');
+    await settleBackgroundTasks();
   });
 
   it('register: 5 per hour per IP', async () => {
@@ -130,14 +163,22 @@ describe('rate limits', () => {
     expect((await postWithCsrf(agent, '/auth/register', {})).status).toBe(429);
   });
 
-  it('global: 300 requests per minute per IP, shared by the API and the public media route', async () => {
+  it('flood guard: 1 200 requests per minute per IP, shared by the API and the public media route', async () => {
     const { app } = appWithLimits();
     const agent = newAgent(app);
     const missingImage = `${API}/media/thumbnails/${randomUUID()}/${randomUUID()}-640.webp`;
-    for (let i = 0; i < 299; i += 1) {
-      expect((await agent.get(missingImage)).status).toBe(404);
+    // Sent in parallel batches to keep the test quick, each request on its own test server (one
+    // agent's server warns about listener leaks past 10 at once). Same IP, so one counter.
+    for (let sent = 0; sent < 1199; sent += 50) {
+      const batch = Array.from({ length: Math.min(50, 1199 - sent) }, () =>
+        request(app)
+          .get(missingImage)
+          .then((res) => res.status),
+      );
+      expect(new Set(await Promise.all(batch))).toEqual(new Set([404]));
     }
-    // The 300th request is still allowed; it uses the API router, so the counter is shared.
+    // The 1 200th request is still allowed: media requests do not use the anonymous API
+    // bucket (300), but the flood guard's counter is shared with the API router.
     expect((await agent.get(`${API}/auth/csrf`)).status).toBe(200);
 
     const blocked = await agent.get(missingImage);
@@ -145,5 +186,34 @@ describe('rate limits', () => {
     expect(blocked.body.error.code).toBe('RATE_LIMITED');
     expect(blocked.headers['cache-control']).toBe('no-store');
     expect((await agent.get(`${API}/auth/csrf`)).status).toBe(429);
+  });
+
+  it('global: 300 requests per minute per signed-in user, and per IP when anonymous', async () => {
+    const { app, prisma } = appWithLimits();
+    const [first, second] = [emailFor('global-a'), emailFor('global-b')];
+    usedEmails.push(first, second);
+    await createTestUser(prisma, { email: first });
+    await createTestUser(prisma, { email: second });
+    // Every client here has the same IP, like students in one classroom.
+    const studentA = await signedInAgent(app, first);
+    const studentB = await signedInAgent(app, second);
+    const visitor = newAgent(app);
+
+    for (let i = 0; i < 300; i += 1) {
+      expect((await studentA.get(`${API}/auth/me`)).status).toBe(200);
+    }
+    const blocked = await studentA.get(`${API}/auth/me`);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.code).toBe('RATE_LIMITED');
+    // Another student on the same IP has a bucket of their own.
+    expect((await studentB.get(`${API}/auth/me`)).status).toBe(200);
+
+    // Anonymous requests share the IP's bucket. Signing in used 4 of its 300 (a CSRF token and
+    // a login per student).
+    for (let i = 0; i < 296; i += 1) {
+      expect((await visitor.get(`${API}/auth/csrf`)).status).toBe(200);
+    }
+    expect((await visitor.get(`${API}/auth/csrf`)).status).toBe(429);
+    expect((await studentB.get(`${API}/auth/me`)).status).toBe(200);
   });
 });

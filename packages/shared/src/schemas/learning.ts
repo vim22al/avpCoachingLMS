@@ -307,6 +307,11 @@ export const RESOURCE_FIELD_NAME = 'file';
 export const RESOURCE_TITLE_MAX_LENGTH = 200;
 /** Default upload limit; the server's RESOURCE_MAX_MB setting may change it. */
 export const RESOURCE_DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
+/**
+ * Images are decoded and re-encoded on upload, so they keep the thumbnail limit (5 MB) whatever
+ * RESOURCE_MAX_MB says; only PDFs (stored as they are) use the larger limit.
+ */
+export const RESOURCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const RESOURCE_ACCEPTED_TYPES = [
   'application/pdf',
   'image/png',

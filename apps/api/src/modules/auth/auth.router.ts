@@ -16,6 +16,7 @@ import { authOf, optionalAuth, requireAuth } from '../../middleware/auth-guards.
 import {
   emailActionLimiters,
   loginLimiters,
+  recoveryRequestLimiters,
   registerLimiter,
   type RateLimitConfig,
 } from '../../middleware/rate-limit.js';
@@ -121,9 +122,10 @@ export function createAuthRouter({
 
   // Always 204, answered before any lookup runs, so neither the status nor the response time
   // reveals whether the email has an account. The email (if any) is sent in the background.
+  // An address over its hourly quota also gets 204, and nothing is sent (rate-limit.ts).
   router.post(
     '/forgot-password',
-    ...emailActionLimiters(rateLimit, 'forgot-password'),
+    ...recoveryRequestLimiters(rateLimit, 'forgot-password'),
     (req, res) => {
       const { email } = forgotPasswordRequestSchema.parse(req.body);
       const meta = requestMeta(req);
@@ -147,10 +149,10 @@ export function createAuthRouter({
     },
   );
 
-  // Same no-enumeration rules as /forgot-password.
+  // Same no-enumeration and quota rules as /forgot-password.
   router.post(
     '/device-reset/request',
-    ...emailActionLimiters(rateLimit, 'device-reset'),
+    ...recoveryRequestLimiters(rateLimit, 'device-reset'),
     (req, res) => {
       const { email } = deviceResetRequestSchema.parse(req.body);
       const meta = requestMeta(req);

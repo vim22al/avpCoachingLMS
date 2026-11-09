@@ -4,11 +4,16 @@ import helmet from 'helmet';
 import type { Logger } from 'pino';
 import { API_BASE_PATH } from '@avp/shared';
 import type { Env } from './config/env.js';
+import { errorSerializer } from './config/logger.js';
 import type { PrismaClient } from './lib/prisma.js';
 import { csrfProtection } from './middleware/csrf.js';
 import { apiNotFound, errorHandler } from './middleware/error-handler.js';
 import { untrustedProxyWarning } from './middleware/proxy-check.js';
-import { globalApiLimiter, type RateLimitConfig } from './middleware/rate-limit.js';
+import {
+  globalApiLimiters,
+  ipFloodLimiter,
+  type RateLimitConfig,
+} from './middleware/rate-limit.js';
 import { requestLogger } from './middleware/request-logger.js';
 import { sessionLoader } from './middleware/session.js';
 import { createSeoFilesRouter, createWebAppRouter } from './middleware/web-app.js';
@@ -172,7 +177,7 @@ export function createApp({
     onLessonCompleted,
   });
 
-  app.use(requestLogger(logger));
+  app.use(requestLogger(logger, errorSerializer(env)));
   app.use(
     helmet({
       // Hosts from docs/SECURITY.md §10: Razorpay Checkout.js (script + its iframes and
@@ -237,9 +242,10 @@ export function createApp({
     next();
   };
   api.use(noStore);
-  // One limiter instance (one counter per IP) shared by the API router and the media route.
-  const apiLimiter = globalApiLimiter(rateLimit);
-  api.use(apiLimiter);
+  // Flood guard: one counter per IP, shared by the API router and the media route, checked
+  // before the session lookup so a flood never reaches the database.
+  const floodGuard = ipFloodLimiter(rateLimit);
+  api.use(floodGuard);
   // Webhooks read the raw body for their signature checks, so they come before the JSON parser,
   // the session loader and CSRF protection (the signature replaces both).
   api.use('/webhooks', createWebhooksRouter(videoProvider, videoService, logger));
@@ -248,6 +254,9 @@ export function createApp({
   api.post(PROGRESS_BEACON_PATH, express.text({ type: 'text/plain', limit: '2kb' }));
   api.use(express.json({ limit: '100kb' }));
   api.use(sessionLoader(prisma, cookies));
+  // The global limit counts signed-in requests per user, so students behind one IP (a
+  // classroom, a mobile network) do not share a bucket; anonymous requests count per IP.
+  api.use(globalApiLimiters(rateLimit));
   api.use(
     csrfProtection({
       secret: env.SESSION_SECRET,
@@ -332,9 +341,10 @@ export function createApp({
 
   // Public images (course thumbnails) with long-lived cache headers; mounted before the API
   // router so the API router's handlers do not apply. Every request under /media ends here
-  // (unknown files → 404) and counts against the global per-IP API limit. Errors and 429s stay
-  // `no-store`; only a served file switches to long-lived caching.
-  app.use(`${API_BASE_PATH}/media`, noStore, apiLimiter, createMediaRouter(storage));
+  // (unknown files → 404) and counts against the per-IP flood guard only (no session is loaded
+  // here, and a class opening the catalogue together loads many thumbnails). Errors and 429s
+  // stay `no-store`; only a served file switches to long-lived caching.
+  app.use(`${API_BASE_PATH}/media`, noStore, floodGuard, createMediaRouter(storage));
   app.use(API_BASE_PATH, api);
 
   // /sitemap.xml and /robots.txt at the site root (docs/ARCHITECTURE.md §10).

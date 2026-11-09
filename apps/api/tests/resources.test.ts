@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import type request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AdminLessonResource, LearnLesson } from '@avp/shared';
+import { RESOURCE_IMAGE_MAX_BYTES, type AdminLessonResource, type LearnLesson } from '@avp/shared';
 import { createApp } from '../src/app.js';
 import { parseEnv } from '../src/config/env.js';
 import { createLogger } from '../src/config/logger.js';
@@ -215,6 +215,22 @@ describe('POST /admin/lessons/:lessonId/resources', () => {
       .set('X-CSRF-Token', token)
       .attach('file', big, { filename: 'big.pdf', contentType: 'application/pdf' });
     expectError(res, 413, 'PAYLOAD_TOO_LARGE');
+  });
+
+  it('rejects images over 5 MB with 413, while PDFs may use the larger limit', async () => {
+    const lesson = await fx.lesson(course, { type: 'TEXT' });
+    // PNG magic bytes are enough: the size is checked before the image is decoded.
+    const bigImage = Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(RESOURCE_IMAGE_MAX_BYTES)]);
+    const res = await upload(lesson, bigImage, 'big.png', 'image/png');
+    expectError(res, 413, 'PAYLOAD_TOO_LARGE');
+    expect(res.body.error.message).toBe('Images can be at most 5 MB.');
+    expect(await prisma.lessonResource.count({ where: { lessonId: lesson } })).toBe(0);
+
+    const bigPdf = Buffer.concat([PDF, Buffer.alloc(RESOURCE_IMAGE_MAX_BYTES, 0x20)]);
+    expect(await uploaded(lesson, bigPdf, 'big.pdf', 'application/pdf')).toMatchObject({
+      kind: 'PDF',
+      sizeBytes: bigPdf.length,
+    });
   });
 
   it('rejects a missing file, unknown fields, unknown lessons and students', async () => {

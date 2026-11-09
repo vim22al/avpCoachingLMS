@@ -88,14 +88,18 @@ Status: Draft v0.1 · Baseline: OWASP ASVS L2 / OWASP Top 10 (2021+)
 
 ## 11. Rate limiting (`express-rate-limit`)
 
-| Route                                              | Limit                                       |
-| -------------------------------------------------- | ------------------------------------------- |
-| login                                              | 5 / 15 min per IP+email, 50 / 15 min per IP |
-| register                                           | 5 / hour per IP                             |
-| forgot-password, device-reset, resend-verification | 3 / hour per email, 10 / hour per IP        |
-| checkout/orders                                    | 10 / 10 min per user                        |
-| contact / leads                                    | 5 / hour per IP                             |
-| global API                                         | 300 / min per IP                            |
+| Route                                                                   | Limit                                                                                                                                                                        |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| login                                                                   | 5 / 15 min per IP+email, 50 / 15 min per IP                                                                                                                                  |
+| register                                                                | 5 / hour per IP                                                                                                                                                              |
+| forgot-password, device-reset                                           | 10 / hour per IP; 3 / hour per email, and over that the answer is the usual 204 with nothing sent (anyone can use up an address's quota, so its owner must not get an error) |
+| resend-verification                                                     | 3 / hour per account, 10 / hour per IP                                                                                                                                       |
+| checkout/orders                                                         | 10 / 10 min per user                                                                                                                                                         |
+| contact / leads                                                         | 5 / hour per IP                                                                                                                                                              |
+| global API                                                              | 300 / min per signed-in user; 300 / min per IP for anonymous requests                                                                                                        |
+| flood guard (every API and `/media` request, before the session lookup) | 1 200 / min per IP                                                                                                                                                           |
+
+The global limit counts signed-in users one by one because a classroom, an office or a mobile network can put many students behind one IP (each watching student reports progress every 15 s). The flood guard still caps one IP, so a flood never reaches the database. The per-IP limits on login, register and anonymous requests can still be reached by a large group on one IP: raise them only with real traffic in view (they guard against password guessing and D8's enumeration).
 
 Store: in-memory for a single process; a MySQL-backed store if the host runs multiple processes (decided in Phase 12).
 
@@ -104,6 +108,7 @@ Store: in-memory for a single process; a MySQL-backed store if the host runs mul
 - All secrets via environment variables, validated at boot with Zod (app refuses to start with missing/placeholder secrets in production).
 - `.env*` git-ignored; only `.env.example` with placeholders committed.
 - Secrets are never logged (pino redaction + config object never logged).
+- In production, database errors (Prisma, driver) are logged with their class, code and stack frames only: their messages can quote query values (a validation error prints the whole call; MySQL's duplicate-key message names the value). Development logs keep the full message.
 - DB user for the app: `SELECT, INSERT, UPDATE, DELETE` on the app schema only; a separate migration user has DDL rights.
 
 ## 13. Logging, audit, privacy

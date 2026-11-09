@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import type { Logger } from 'pino';
-import type { AdminLessonResource, UploadResourceFields } from '@avp/shared';
+import {
+  RESOURCE_IMAGE_MAX_BYTES,
+  type AdminLessonResource,
+  type UploadResourceFields,
+} from '@avp/shared';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../lib/prisma.js';
 import { runTransaction } from '../../lib/transaction.js';
 import type { StorageProvider } from '../../providers/storage/index.js';
+import { AppError } from '../../utils/app-error.js';
 import {
   attachmentDisposition,
   sanitizeDisplayFilename,
@@ -112,7 +117,8 @@ export function createResourceService({ prisma, storage, logger }: ResourceServi
 
     /**
      * POST /admin/lessons/:lessonId/resources — PDF/PNG/JPEG/WebP whose bytes, extension and
-     * declared type agree. Images are re-encoded (metadata and polyglot payloads dropped).
+     * declared type agree. Images are re-encoded (metadata and polyglot payloads dropped) and
+     * may be at most 5 MB; PDFs may use the whole upload limit (RESOURCE_MAX_MB).
      */
     async upload(
       auth: AuthContext,
@@ -123,6 +129,13 @@ export function createResourceService({ prisma, storage, logger }: ResourceServi
     ): Promise<AdminLessonResource> {
       const lesson = await liveLesson(lessonId);
       const accepted = assertAcceptedResource(file);
+      if (accepted.kind === 'IMAGE' && file.buffer.length > RESOURCE_IMAGE_MAX_BYTES) {
+        throw new AppError(
+          413,
+          'PAYLOAD_TOO_LARGE',
+          `Images can be at most ${RESOURCE_IMAGE_MAX_BYTES / 1024 / 1024} MB.`,
+        );
+      }
       const body =
         accepted.mimeType === 'application/pdf'
           ? file.buffer

@@ -172,10 +172,10 @@ Legend: ☐ todo · ☑ done · ⛔ blocked (needs decision/credential)
 **Open items from the security review (owner/Phase 12):**
 
 - ☑ `TRUST_PROXY_HOPS` is now required in production, and a warning is logged once if it is 0 while requests come through a proxy (review of 2026-11-03). Still verify `req.ip` during deployment (behind Nginx it must be 1).
-- Per-email recovery limit (3/hour) is shared by all callers, so someone can use up a victim's forgot-password quota. Option: answer 204 silently instead of 429.
+- ☑ Per-email recovery limit (3/hour) is shared by all callers, so someone could use up a victim's forgot-password quota. Now, over an address's quota, forgot-password and device-reset answer the usual 204 and send nothing, so its owner never sees an error; the per-IP limit (10/hour) still answers 429 (2026-11-04).
 - Razorpay webhook de-dup uses the `x-razorpay-event-id` header (not signed); a replay with a new id is a no-op thanks to the state machine. Optional: also de-dup on a body hash.
-- Image resources get the 50 MB resource limit, not 5 MB (admin-only, re-encoded).
-- Prisma validation errors are logged with their message (could echo arguments); log name/code only in production.
+- ☑ Image resources are capped at 5 MB like thumbnails (they are decoded and re-encoded); PDFs keep `RESOURCE_MAX_MB`. The admin upload form checks the same limits (2026-11-04).
+- ☑ In production, database errors are logged with class, code and stack frames only, also when they are another error's cause and in `req.log` (pino-http) logs; their messages could quote query values (2026-11-04).
 - §12 least-privilege DB users and §14 CI / Dependabot are not set up yet (Phase 12).
 - ☑ SECURITY.md §10 CSP list now matches the code (review of 2026-11-03).
 
@@ -197,11 +197,11 @@ Gate after the fixes (2026-11-04): typecheck, lint, Prettier, 1 155 tests (share
 **Still open (owner decisions or later work):**
 
 - No production email provider yet (D4): with `NODE_ENV=production` the API refuses to start until one is added.
-- Rate limits and shared IPs: register allows 5 / hour per IP, which a class registering on one Wi-Fi (or a mobile carrier's shared IP) can hit; about 75 students watching at once on one IP reach the global 300 / min through progress reports alone. Raising the register limit also weakens D8's enumeration guard, so decide with real traffic.
+- Rate limits and shared IPs: ☑ the global limit counts signed-in users one by one (300 / min each), behind a 1 200 / min per-IP flood guard that runs before the session lookup, so students watching from one IP no longer share a bucket (before, about 75 at once reached the limit through progress reports alone) (2026-11-04). Still per IP: register 5 / hour, login 50 / 15 min and anonymous requests 300 / min, which a class signing up or signing in on one Wi-Fi (or a mobile carrier's shared IP) can reach. Raising them weakens the password-guessing and D8 enumeration guards, so decide with real traffic.
 - Razorpay Checkout is closed on the first failed attempt (no retry inside the modal); every retry creates a new order. Revisit with Razorpay test keys.
 - No way to change an account's email address (student or admin).
 - E2E runs against the Vite dev server only; before launch, run a smoke test against the production build served by Express (CSP headers, SEO tags).
-- The production build ships public source maps (`sourcemap: true` in `apps/web/vite.config.ts`).
+- ☑ The production build no longer ships source maps, which Express would have served to anyone (2026-11-04). For a local debugging build: `npx vite build --sourcemap` in `apps/web`.
 - Thumbnails are served through Node from object storage (put a CDN in front); resource uploads are buffered in memory (keep `RESOURCE_MAX_MB` modest on a small VPS).
 - GST invoices (D3); retention for `webhook_events`, `audit_logs` and `notifications` (they only grow).
 

@@ -13,6 +13,7 @@ const ENV_SECRETS = [
   'CLOUDFLARE_STREAM_WEBHOOK_SECRET',
   'OBJECT_STORAGE_ACCESS_KEY',
   'OBJECT_STORAGE_SECRET_KEY',
+  'SMTP_PASSWORD',
 ];
 
 // Field names of credentials, one-time tokens and signatures in provider configs, request

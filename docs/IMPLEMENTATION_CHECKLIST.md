@@ -33,7 +33,7 @@ Legend: ☐ todo · ☑ done · ⛔ blocked (needs decision/credential)
 - ☑ Rate limits
 - ☐ Argon2id tuning — OWASP-minimum parameters (m=19456, t=2, p=1) in place; benchmarking on the production host waits for D1 hosting
 - ☑ Role middleware, admin route enumeration test, `requireVerified` guard (D7)
-- ☑ Email provider abstraction + console dev provider + outbox (real provider pending D4 account)
+- ☑ Email provider abstraction + console dev provider + outbox; SMTP provider for Hostinger Email added 2026-11-09 (D4), real mailbox check pending its details
 - ☑ Auth UI pages
 - ☑ Tests (TESTING.md §2 Auth + isolation basics, plus concurrency races)
 
@@ -196,7 +196,7 @@ Gate after the fixes (2026-11-04): typecheck, lint, Prettier, 1 155 tests (share
 
 **Still open (owner decisions or later work):**
 
-- No production email provider yet (D4): with `NODE_ENV=production` the API refuses to start until one is added.
+- ☑ Production email provider (D4): `EMAIL_PROVIDER=smtp` sends through Hostinger Email; `npm run email:test:dist -- <address>` checks the mailbox settings on the server (2026-11-09). Still to do: create the mailbox, set SPF/DKIM/DMARC for the domain, and send a real test.
 - Rate limits and shared IPs: ☑ the global limit counts signed-in users one by one (300 / min each), behind a 1 200 / min per-IP flood guard that runs before the session lookup, so students watching from one IP no longer share a bucket (before, about 75 at once reached the limit through progress reports alone) (2026-11-04). Still per IP: register 5 / hour, login 50 / 15 min and anonymous requests 300 / min, which a class signing up or signing in on one Wi-Fi (or a mobile carrier's shared IP) can reach. Raising them weakens the password-guessing and D8 enumeration guards, so decide with real traffic.
 - Razorpay Checkout is closed on the first failed attempt (no retry inside the modal); every retry creates a new order. Revisit with Razorpay test keys.
 - No way to change an account's email address (student or admin).
@@ -217,10 +217,10 @@ Gate after the fixes (2026-11-04): typecheck, lint, Prettier, 1 155 tests (share
 
 | #   | Decision                                                                           | Needed by                                               | Recommendation                                                              |
 | --- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
-| D1  | Hostinger plan type (VPS / Business / Cloud / shared)                              | Phase 12 (affects Phase 3 runtime target only slightly) | KVM VPS                                                                     |
+| D1  | Hostinger plan type (VPS / Business / Cloud / shared)                              | Phase 12 (affects Phase 3 runtime target only slightly) | **Decided 2026-11-09: VPS**                                                 |
 | D2  | Brand name, domain, logo                                                           | Phase 5 UI (placeholder until then)                     | —                                                                           |
 | D3  | GST tax invoices required?                                                         | Before Phase 8                                          | If yes, add invoice fields/numbering in Phase 8                             |
-| D4  | Email provider                                                                     | Phase 4 (console provider works until then)             | Resend or Brevo (simple API, free tier); SMTP fallback                      |
+| D4  | Email provider                                                                     | Phase 4 (console provider works until then)             | **Decided 2026-11-09: Hostinger Email over SMTP**                           |
 | D5  | Object storage for PDFs                                                            | Phase 7                                                 | Cloudflare R2 (same vendor as Stream, no egress fees)                       |
 | D6  | Refund → enrollment default (full refund revokes, partial keeps)                   | Phase 8                                                 | As stated                                                                   |
 | D7  | Unverified email may browse but not buy                                            | Phase 4                                                 | Yes                                                                         |
@@ -230,8 +230,8 @@ Gate after the fixes (2026-11-04): typecheck, lint, Prettier, 1 155 tests (share
 
 ## Blockers summary
 
-- **Hosting:** unknown plan — cannot confirm Node support, cron, persistent disk, Node version. Development is not blocked; production deployment is.
+- **Hosting:** Hostinger VPS (D1). Deployment needs SSH access to it and the VPS details (OS, RAM, Node version) for the inspection in DEPLOYMENT.md §1.
 - **Cloudflare Stream credentials** (account ID, API token, customer code, signing key, webhook secret) — needed only for Phase 6 manual verification; code uses mock until then.
 - **Razorpay test keys + webhook secret** — needed for Phase 8 manual verification.
-- **Email provider account + verified domain** — needed for real email delivery.
+- **Hostinger Email mailbox** (e.g. `no-reply@<domain>`, with its password) and the domain's SPF/DKIM/DMARC records — needed for real email delivery.
 - **R2/S3 bucket** — needed for production resource storage.

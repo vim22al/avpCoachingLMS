@@ -28,10 +28,12 @@ describe('log redaction', () => {
       env: { RAZORPAY_KEY_SECRET: 'S8', OBJECT_STORAGE_SECRET_KEY: 'S9', DATABASE_URL: 'S10' },
       webhook: { rawBody: 'S11-body', signature: 'S12-sig' },
       request: { headers: { authorization: 'Bearer S13', Authorization: 'Basic S14' } },
+      SMTP_PASSWORD: 'S15-mailbox',
+      mail: { SMTP_PASSWORD: 'S16-mailbox' },
       orderId: 'kept-visible',
     });
     const out = text();
-    for (let i = 1; i <= 14; i += 1) expect(out).not.toMatch(new RegExp(`S${i}\b`));
+    for (let i = 1; i <= 16; i += 1) expect(out).not.toMatch(new RegExp(`S${i}\b`));
     expect(out).toContain('kept-visible');
     expect(out).toContain('[REDACTED]');
   });

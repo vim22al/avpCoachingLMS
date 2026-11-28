@@ -218,4 +218,68 @@ describe('parseEnv', () => {
     expect(env.PAYMENT_GATEWAY).toBe('razorpay');
     expect(() => parseEnv({ ...VALID, RAZORPAY_KEY_ID: 'pk_live_123' })).toThrow(/RAZORPAY_KEY_ID/);
   });
+
+  it('requires the SMTP settings for EMAIL_PROVIDER=smtp, without echoing the password', () => {
+    try {
+      parseEnv({ ...VALID, EMAIL_PROVIDER: 'smtp', SMTP_PASSWORD: 'mailbox-password' });
+      expect.unreachable();
+    } catch (err) {
+      const problems = (err as EnvValidationError).problems.join('\n');
+      expect(problems).toMatch(/SMTP_HOST: is required when EMAIL_PROVIDER=smtp/);
+      expect(problems).toMatch(/SMTP_USER/);
+      expect(problems).not.toMatch(/SMTP_PASSWORD/);
+      expect(problems).not.toContain('mailbox-password');
+    }
+    const env = parseEnv({
+      ...VALID,
+      EMAIL_PROVIDER: 'smtp',
+      EMAIL_FROM_ADDRESS: 'AVP Learning <no-reply@learn.example.com>',
+      SMTP_HOST: 'smtp.hostinger.com',
+      SMTP_USER: 'no-reply@learn.example.com',
+      SMTP_PASSWORD: 'mailbox-password',
+    });
+    expect(env).toMatchObject({ EMAIL_PROVIDER: 'smtp', SMTP_PORT: 465 });
+    expect(parseEnv({ ...VALID, SMTP_PORT: '587' }).SMTP_PORT).toBe(587);
+    expect(() => parseEnv({ ...VALID, SMTP_HOST: 'smtp://smtp.hostinger.com' })).toThrow(
+      /SMTP_HOST/,
+    );
+  });
+
+  it('requires the sender to be the SMTP_USER mailbox, since Hostinger rejects others', () => {
+    const smtp = {
+      ...VALID,
+      EMAIL_PROVIDER: 'smtp',
+      SMTP_HOST: 'smtp.hostinger.com',
+      SMTP_USER: 'no-reply@learn.example.com',
+      SMTP_PASSWORD: 'mailbox-password',
+    };
+    for (const from of ['AVP Learning <info@learn.example.com>', 'no-reply@localhost']) {
+      expect(() => parseEnv({ ...smtp, EMAIL_FROM_ADDRESS: from })).toThrow(/EMAIL_FROM_ADDRESS/);
+    }
+    for (const from of [
+      'AVP Learning <No-Reply@Learn.Example.com>',
+      'no-reply@learn.example.com',
+      '"AVP <Learning>" <no-reply@learn.example.com> ',
+    ]) {
+      expect(parseEnv({ ...smtp, EMAIL_FROM_ADDRESS: from }).EMAIL_PROVIDER).toBe('smtp');
+    }
+    // A plain SMTP user name (not a mailbox) leaves the sender alone.
+    expect(parseEnv({ ...smtp, SMTP_USER: 'apikey' }).EMAIL_PROVIDER).toBe('smtp');
+  });
+
+  it('refuses a localhost sender address in production', () => {
+    const production = { ...VALID, NODE_ENV: 'production', APP_URL: 'https://learn.example.com' };
+    const problems = (source: Record<string, string>) => {
+      try {
+        parseEnv(source);
+        return '';
+      } catch (err) {
+        return (err as EnvValidationError).problems.join('\n');
+      }
+    };
+    expect(problems(production)).toMatch(/EMAIL_FROM_ADDRESS/);
+    expect(
+      problems({ ...production, EMAIL_FROM_ADDRESS: 'AVP Learning <no-reply@learn.example.com>' }),
+    ).not.toMatch(/EMAIL_FROM_ADDRESS/);
+  });
 });

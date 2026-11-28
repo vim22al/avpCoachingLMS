@@ -4,21 +4,21 @@ Status: Draft v0.1 — **blocked on hosting inspection**. Commands below are the
 
 ## 1. Hosting inspection checklist (to fill in from hPanel / SSH)
 
-| Question                                                                      | Answer |
-| ----------------------------------------------------------------------------- | ------ |
-| Hostinger plan name (VPS KVM x / Business / Cloud / Premium / Single)         | ☐      |
-| Node.js supported? How (VPS shell / hPanel Node.js app)?                      | ☐      |
-| Available Node versions                                                       | ☐      |
-| Can a long-running Express process run? Start command format? Restart policy? | ☐      |
-| Build on server (npm install / build) or upload build artifacts?              | ☐      |
-| MySQL version, host, max connections, remote access                           | ☐      |
-| Persistent writable disk? Survives redeploys?                                 | ☐      |
-| Upload/request body size limits, request timeouts                             | ☐      |
-| Cron jobs available? Minimum interval?                                        | ☐      |
-| Environment variable UI / `.env` support                                      | ☐      |
-| SSL (Let's Encrypt) + custom domain + subdomains                              | ☐      |
-| SSH access                                                                    | ☐      |
-| Reverse proxy in front (number of hops for `trust proxy`)                     | ☐      |
+| Question                                                                      | Answer                           |
+| ----------------------------------------------------------------------------- | -------------------------------- |
+| Hostinger plan name (VPS KVM x / Business / Cloud / Premium / Single)         | VPS (D1, 2026-11-09); KVM size ☐ |
+| Node.js supported? How (VPS shell / hPanel Node.js app)?                      | ☐                                |
+| Available Node versions                                                       | ☐                                |
+| Can a long-running Express process run? Start command format? Restart policy? | ☐                                |
+| Build on server (npm install / build) or upload build artifacts?              | ☐                                |
+| MySQL version, host, max connections, remote access                           | ☐                                |
+| Persistent writable disk? Survives redeploys?                                 | ☐                                |
+| Upload/request body size limits, request timeouts                             | ☐                                |
+| Cron jobs available? Minimum interval?                                        | ☐                                |
+| Environment variable UI / `.env` support                                      | ☐                                |
+| SSL (Let's Encrypt) + custom domain + subdomains                              | ☐                                |
+| SSH access                                                                    | ☐                                |
+| Reverse proxy in front (number of hops for `trust proxy`)                     | ☐                                |
 
 Decision rule: see ARCHITECTURE.md §9. VPS is the recommended target.
 
@@ -36,12 +36,12 @@ External: Cloudflare Stream, Razorpay, email provider, Cloudflare R2
 
 - **Cloudflare Stream:** subscribe to Stream; create API token (Stream: Edit); note Account ID and customer subdomain code; create a signing key once with `POST /accounts/{id}/stream/keys` (store `id` → `CLOUDFLARE_STREAM_SIGNING_KEY_ID` and `pem` as returned → `CLOUDFLARE_STREAM_SIGNING_KEY_PEM_BASE64`; they are shown only once); register webhook URL `https://<domain>/api/v1/webhooks/cloudflare-stream` with `PUT /accounts/{id}/stream/webhook` and store the returned `secret`; set `VIDEO_PROVIDER=cloudflare`. Cron: `npm run jobs:video-status-sync:dist` (from `apps/api`) every 10 min as the webhook fallback, and `npm run jobs:expire-enrollments:dist` hourly.
 - **Razorpay:** test-mode keys first; enable auto-capture; webhook URL `https://<domain>/api/v1/webhooks/razorpay` with secret; events: `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`, `refund.failed`; KYC/live keys before launch.
-- **Email:** chosen provider; verify sending domain (SPF, DKIM, DMARC).
+- **Email (D4: Hostinger Email):** create a mailbox such as `no-reply@<domain>` in hPanel → Emails (a VPS plan does not include email hosting, so this needs a Hostinger Email plan for the domain). Add the SPF, DKIM and DMARC records hPanel shows to the domain's DNS. Set `EMAIL_PROVIDER=smtp`, `SMTP_HOST=smtp.hostinger.com`, `SMTP_PORT=465`, `SMTP_USER` = the mailbox address, `SMTP_PASSWORD`, and `EMAIL_FROM_ADDRESS` = the same mailbox (e.g. `AVP Learning <no-reply@<domain>>`). Check with `npm run email:test:dist -- you@example.com` from `apps/api`, and that the message lands in the inbox, not spam. Check the mailbox's daily sending limit in hPanel against the expected volume (the outbox retries failures).
 - **Object storage:** R2 bucket (private), access key scoped to that bucket, CORS not required (downloads via presigned GET redirect).
 
 ## 4. Environment
 
-`.env.example` lists every variable the API reads, with comments; `apps/api/src/config/env.ts` validates them at startup. Production refuses to start when a required value is missing or a development-only option is chosen: `TRUST_PROXY_HOPS` must be set (1 behind Nginx), and `EMAIL_PROVIDER` needs a real provider, which does not exist yet (D4). The set planned in Phase 2 (kept for reference; `FRONTEND_URL`, `EMAIL_API_KEY`/`SMTP_*` and `JOBS_TRIGGER_SECRET` are not implemented):
+`.env.example` lists every variable the API reads, with comments; `apps/api/src/config/env.ts` validates them at startup. Production refuses to start when a required value is missing or a development-only option is chosen: `TRUST_PROXY_HOPS` must be set (1 behind Nginx), and `EMAIL_PROVIDER` must be `smtp` with the `SMTP_*` values (D4). The set planned in Phase 2 (kept for reference; `FRONTEND_URL`, `EMAIL_API_KEY` and `JOBS_TRIGGER_SECRET` are not implemented):
 
 ```
 NODE_ENV, PORT, APP_URL, FRONTEND_URL, CORS_ALLOWED_ORIGINS, COOKIE_DOMAIN, TRUST_PROXY_HOPS
@@ -52,7 +52,7 @@ CLOUDFLARE_STREAM_SIGNING_KEY_ID, CLOUDFLARE_STREAM_SIGNING_KEY_PEM_BASE64, CLOU
 VIDEO_PROVIDER (mock|cloudflare), VIDEO_UPLOAD_URL_TTL_MINUTES, VIDEO_PLAYBACK_TOKEN_TTL_MINUTES
 YOUTUBE_EMBED_PRIVACY_MODE  # true → youtube-nocookie.com
 RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET
-EMAIL_PROVIDER, EMAIL_API_KEY (or SMTP_*), EMAIL_FROM_ADDRESS
+EMAIL_PROVIDER (console|smtp), SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, EMAIL_FROM_ADDRESS
 STORAGE_DRIVER (local|s3), RESOURCE_MAX_MB, OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_BUCKET, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY, OBJECT_STORAGE_REGION
 JOBS_TRIGGER_SECRET         # only if cron must call HTTP instead of CLI
 LOG_LEVEL

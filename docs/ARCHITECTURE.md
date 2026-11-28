@@ -168,7 +168,7 @@ Admin `POST /admin/payments/:id/refunds { amountPaise, reason, enrollmentAction 
 | Interface         | Production impl                                                                | Dev impl                                                                        |
 | ----------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
 | `PaymentGateway`  | Razorpay (REST API via `fetch`, no SDK)                                        | `MockPaymentGateway` (tests only; signs with a test secret)                     |
-| `EmailProvider`   | Decision pending (Resend / Brevo / SES / SMTP).                                | `ConsoleEmailProvider` writes to log, flagged DEV ONLY                          |
+| `EmailProvider`   | SMTP via `nodemailer` — Hostinger Email (D4)                                   | `ConsoleEmailProvider` writes to log, flagged DEV ONLY                          |
 | `StorageProvider` | S3-compatible (Cloudflare R2 recommended) via `@aws-sdk/client-s3` + presigner | `LocalDiskStorage` under `apps/api/storage-dev/`, refuses `NODE_ENV=production` |
 
 ## 8. Background work without permanent workers

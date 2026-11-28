@@ -182,8 +182,9 @@ The project is built phase by phase, and each phase is reviewed before the next 
 - **Phase 8 — Payments:** built and tested with the mock gateway; real Razorpay check waits for
   test keys
 - **Phases 9–11** (admin, advanced features, testing and hardening): done
-- **Phase 12 — Deployment:** not started; needs the hosting plan (D1) and a real email provider
-  (D4) — production refuses the development `console` email provider
+- **Phase 12 — Deployment:** not started. Hosting is a Hostinger VPS (D1) and email goes
+  through Hostinger Email over SMTP (D4, `EMAIL_PROVIDER=smtp`); next it needs SSH access to
+  the VPS and the mailbox details
 
 See [docs/IMPLEMENTATION_CHECKLIST.md](docs/IMPLEMENTATION_CHECKLIST.md) for the detailed progress
 and the decisions still needed from the owner.

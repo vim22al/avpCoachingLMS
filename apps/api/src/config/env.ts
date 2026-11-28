@@ -30,8 +30,17 @@ const commaSeparatedOrigins = z
 // Production refuses to start with it (see superRefine below).
 export const DEV_SESSION_SECRET = 'dev-only-insecure-session-secret-do-not-use-in-production';
 
-const EMAIL_PROVIDERS = ['console'] as const;
+// 'console' writes emails to the log (development only); 'smtp' sends through a mailbox such as
+// Hostinger Email (owner decision D4).
+const EMAIL_PROVIDERS = ['console', 'smtp'] as const;
 const DEV_ONLY_EMAIL_PROVIDERS: ReadonlySet<string> = new Set(['console']);
+
+const SMTP_VARIABLES = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD'] as const;
+
+/** The bare, lower-cased address of a sender such as `AVP Learning <no-reply@example.com>`. */
+function senderAddress(from: string): string {
+  return (/<([^<>]*)>\s*$/.exec(from)?.[1] ?? from).trim().toLowerCase();
+}
 
 // 'local' keeps files on this machine's disk (development and tests only); 's3' is any
 // S3-compatible object store — Cloudflare R2 recommended (owner decision D5).
@@ -122,14 +131,25 @@ const envSchema = z
       .string()
       .optional()
       .transform((value) => value?.trim() || undefined),
-    // 'console' writes emails to the log (development only). Real providers are added later (D4).
     EMAIL_PROVIDER: z.enum(EMAIL_PROVIDERS).default('console'),
+    // With smtp, use the mailbox SMTP_USER signs in as (Hostinger rejects other senders).
     EMAIL_FROM_ADDRESS: z
       .string()
       .trim()
       .min(3)
       .max(200)
       .default('AVP Learning <no-reply@localhost>'),
+    // EMAIL_PROVIDER=smtp. Hostinger Email: smtp.hostinger.com, port 465, the full mailbox
+    // address as user. Port 465 uses TLS from the start; other ports must offer STARTTLS.
+    SMTP_HOST: optionalSecret.pipe(
+      z
+        .string()
+        .regex(/^[A-Za-z0-9.-]+$/, 'must be a host name only, e.g. smtp.hostinger.com')
+        .optional(),
+    ),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
+    SMTP_USER: optionalSecret,
+    SMTP_PASSWORD: optionalSecret,
     // File storage for course thumbnails now, lesson resources later (docs/ARCHITECTURE.md).
     STORAGE_DRIVER: z.enum(STORAGE_DRIVERS).default('local'),
     // Folder of the local driver, relative to the API's working directory (apps/api).
@@ -222,6 +242,31 @@ const envSchema = z
         }
       }
     }
+    if (env.EMAIL_PROVIDER === 'smtp') {
+      for (const name of SMTP_VARIABLES) {
+        if (!env[name]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [name],
+            message: 'is required when EMAIL_PROVIDER=smtp',
+          });
+        }
+      }
+      // Hostinger Email (D4) rejects mail from any address but the signed-in mailbox. A mismatch
+      // would pass startup and fail every send, and verification/reset emails are not retried.
+      // Checked only when SMTP_USER is a mailbox address: other SMTP services may sign in with a
+      // plain user name.
+      if (
+        env.SMTP_USER?.includes('@') &&
+        senderAddress(env.EMAIL_FROM_ADDRESS) !== env.SMTP_USER.toLowerCase()
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['EMAIL_FROM_ADDRESS'],
+          message: 'must be the SMTP_USER mailbox when EMAIL_PROVIDER=smtp (others are rejected)',
+        });
+      }
+    }
     if (env.STORAGE_DRIVER === 's3') {
       for (const name of OBJECT_STORAGE_VARIABLES) {
         if (!env[name]) {
@@ -258,6 +303,13 @@ const envSchema = z
           code: 'custom',
           path: ['EMAIL_PROVIDER'],
           message: 'the console provider is for development only',
+        });
+      }
+      if (/@localhost>?$/i.test(env.EMAIL_FROM_ADDRESS)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['EMAIL_FROM_ADDRESS'],
+          message: 'must be a real address on the site domain in production',
         });
       }
       if (DEV_ONLY_STORAGE_DRIVERS.has(env.STORAGE_DRIVER)) {

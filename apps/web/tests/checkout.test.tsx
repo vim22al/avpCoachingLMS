@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RazorpayOptions } from '../src/features/checkout/razorpay';
@@ -324,6 +324,27 @@ describe('checkout page', () => {
     expect(screen.getByRole('button', { name: 'Resend verification email' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Pay/ })).not.toBeInTheDocument();
     expect(api.callsTo('POST', '/checkout/orders')).toHaveLength(0);
+  });
+
+  it('offers to pay once the email is verified in another tab, without a reload', async () => {
+    let user = { ...STUDENT, emailVerified: false };
+    const api = checkoutApi({ 'GET /auth/me': () => ({ body: { data: { user } } }) });
+    renderRoute(CHECKOUT);
+
+    expect(await screen.findByText('Verify your email to buy')).toBeInTheDocument();
+    const reads = api.callsTo('GET', '/auth/me').length;
+
+    // The emailed link verifies the address in a new tab; the student comes back to this one.
+    user = { ...STUDENT, emailVerified: true };
+    fireEvent(document, new Event('visibilitychange'));
+
+    expect(await payButton()).toBeEnabled();
+    expect(screen.queryByText('Verify your email to buy')).not.toBeInTheDocument();
+    expect(api.callsTo('GET', '/auth/me')).toHaveLength(reads + 1);
+    // Verified now, so coming back again doesn't ask again.
+    fireEvent.focus(window);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(api.callsTo('GET', '/auth/me')).toHaveLength(reads + 1);
   });
 
   it('shows the verify-email notice when the server answers EMAIL_NOT_VERIFIED', async () => {

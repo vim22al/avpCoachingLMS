@@ -43,6 +43,21 @@ describe('API error handling', () => {
     expect(res.status).toBe(413);
     expect(res.body.error.code).toBe('PAYLOAD_TOO_LARGE');
   });
+
+  it('answers 4xx, not 500, to requests Express itself rejects', async () => {
+    const app = buildTestApp();
+    // A malformed %-escape in a path parameter.
+    const badEscape = await request(app).get('/api/v1/courses/%E0%A4%A');
+    expect(badEscape.status).toBe(400);
+    expect(badEscape.body.error.code).toBe('VALIDATION_ERROR');
+    // A JSON body in a charset the parser does not support (it accepts only utf-*).
+    const badCharset = await request(app)
+      .post('/api/v1/health')
+      .set('Content-Type', 'application/json; charset=latin1')
+      .send('{}');
+    expect(badCharset.status).toBe(415);
+    expect(badCharset.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+  });
 });
 
 describe('request IDs', () => {

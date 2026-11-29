@@ -12,6 +12,7 @@ import { untrustedProxyWarning } from './middleware/proxy-check.js';
 import {
   globalApiLimiters,
   ipFloodLimiter,
+  pageLimiter,
   type RateLimitConfig,
 } from './middleware/rate-limit.js';
 import { requestLogger } from './middleware/request-logger.js';
@@ -347,10 +348,12 @@ export function createApp({
   app.use(`${API_BASE_PATH}/media`, noStore, floodGuard, createMediaRouter(storage));
   app.use(API_BASE_PATH, api);
 
-  // /sitemap.xml and /robots.txt at the site root (docs/ARCHITECTURE.md §10).
-  app.use(createSeoFilesRouter(seoService));
+  // /sitemap.xml and /robots.txt at the site root (docs/ARCHITECTURE.md §10). Pages and the
+  // sitemap query the database, so they have their own per-IP limit (static files do not count).
+  const pageLimit = pageLimiter(rateLimit);
+  app.use(createSeoFilesRouter(seoService, pageLimit));
   if (env.WEB_DIST_DIR) {
-    app.use(createWebAppRouter({ distDir: env.WEB_DIST_DIR, seo: seoService }));
+    app.use(createWebAppRouter({ distDir: env.WEB_DIST_DIR, seo: seoService, pageLimit }));
   }
 
   app.use(errorHandler);

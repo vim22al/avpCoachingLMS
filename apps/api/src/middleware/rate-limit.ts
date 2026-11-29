@@ -199,12 +199,30 @@ export function publicFormLimiter(config: RateLimitConfig, name: string): Reques
   return createRateLimiter(config, { name, windowMs: HOUR, limit: 5, key: clientIpKey });
 }
 
-/** Video playback tokens: 60 / min per IP (a player asks again only when its token runs out). */
+/**
+ * Server-rendered pages (index.html with its SEO tags, which can cost a database query) and
+ * /sitemap.xml: 300 / min per IP. The app navigates without asking the server, so people reach
+ * this only on full page loads; static files (scripts, styles, images) are not counted.
+ */
+export function pageLimiter(config: RateLimitConfig): RequestHandler {
+  return createRateLimiter(config, {
+    name: 'pages:ip',
+    windowMs: MINUTE,
+    limit: 300,
+    key: clientIpKey,
+  });
+}
+
+/**
+ * Video playback tokens: 60 / min per signed-in student, and per IP for anonymous preview
+ * lessons (a player asks again only when its token runs out). Per student, so a class watching
+ * from one Wi-Fi does not share a bucket; the per-IP flood guard still caps the whole address.
+ */
 export function playbackLimiter(config: RateLimitConfig): RequestHandler {
   return createRateLimiter(config, {
-    name: 'playback:ip',
+    name: 'playback',
     windowMs: MINUTE,
     limit: 60,
-    key: clientIpKey,
+    key: (req) => signedInUserKey(req) ?? clientIpKey(req),
   });
 }

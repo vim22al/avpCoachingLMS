@@ -52,6 +52,18 @@ function playerApi(playback: unknown, extra: Parameters<typeof mockApi>[0] = {})
 const progressBodies = (api: ReturnType<typeof mockApi>) =>
   api.callsTo('PUT', '/learn/lessons/lesson-1/progress').map((call) => call.body);
 
+const playbackCalls = (api: ReturnType<typeof mockApi>) =>
+  api.callsTo('POST', '/learn/lessons/lesson-1/playback');
+
+/** Steps fake time through a failed playback request's retries: 1 s, 2 s, then 4 s apart. */
+async function runPlaybackRetries(api: ReturnType<typeof mockApi>) {
+  const before = playbackCalls(api).length;
+  for (const [index, delay] of [1_000, 2_000, 4_000].entries()) {
+    await act(() => vi.advanceTimersByTimeAsync(delay));
+    await waitFor(() => expect(playbackCalls(api)).toHaveLength(before + index + 1));
+  }
+}
+
 beforeEach(() => {
   scripts.loaded.length = 0;
   scripts.onLoad = null;
@@ -292,6 +304,84 @@ describe('lesson player (Cloudflare Stream)', () => {
     expect(second.getAttribute('src')).toContain('autoplay=true');
     expect(api.callsTo('POST', '/learn/lessons/lesson-1/playback')).toHaveLength(2);
   });
+
+  it('keeps playing on the current token when a renewal fails, and renews again later', async () => {
+    const now = Date.now();
+    let issued = 0;
+    let offline = false;
+    const api = playerApi(null, {
+      'POST /learn/lessons/lesson-1/playback': () => {
+        if (offline) return Promise.reject(new TypeError('Failed to fetch'));
+        issued += 1;
+        return {
+          body: {
+            data: {
+              ...cloudflarePlayback,
+              iframeUrl: `https://customer-abc.cloudflarestream.com/token-${issued}/iframe`,
+              expiresAt: new Date(now + 90_000).toISOString(),
+            },
+          },
+        };
+      },
+    });
+    const stream = installStream();
+    vi.useFakeTimers({ shouldAdvanceTime: true, now });
+    renderRoute(LESSON_PATH);
+
+    const player = await screen.findByTitle('Video player: Welcome to the course');
+    expect(player.getAttribute('src')).toContain('token-1');
+    await waitFor(() => expect(stream.Stream).toHaveBeenCalledTimes(1));
+    await screen.findByRole('navigation', { name: 'Course content' });
+
+    // The connection drops as the token is renewed (30 s in): the renewal and its retries fail…
+    offline = true;
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await waitFor(() => expect(playbackCalls(api)).toHaveLength(2));
+    await runPlaybackRetries(api);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    // …but the student keeps watching on the current token, which works for another minute.
+    expect(screen.getByTitle('Video player: Welcome to the course')).toBe(player);
+    expect(screen.queryByText('Something went wrong')).not.toBeInTheDocument();
+    expect(playbackCalls(api)).toHaveLength(5);
+
+    // Back online: the renewal is tried again 30 s after it failed, and the player moves over.
+    offline = false;
+    await act(() => vi.advanceTimersByTimeAsync(26_000));
+    await waitFor(() =>
+      expect(
+        screen.getByTitle('Video player: Welcome to the course').getAttribute('src'),
+      ).toContain('token-2'),
+    );
+    expect(playbackCalls(api)).toHaveLength(6);
+  });
+
+  it('stops on a refused renewal and says why, without asking again', async () => {
+    const now = Date.now();
+    let refuse = false;
+    const api = playerApi(null, {
+      'POST /learn/lessons/lesson-1/playback': () =>
+        refuse
+          ? apiErrorResponse(403, 'ENROLLMENT_EXPIRED', 'Your access has ended.')
+          : {
+              body: {
+                data: { ...cloudflarePlayback, expiresAt: new Date(now + 90_000).toISOString() },
+              },
+            },
+    });
+    installStream();
+    vi.useFakeTimers({ shouldAdvanceTime: true, now });
+    renderRoute(LESSON_PATH);
+
+    await screen.findByTitle('Video player: Welcome to the course');
+    await screen.findByRole('navigation', { name: 'Course content' });
+    refuse = true;
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+    expect(await screen.findByText('Your access to this course has ended')).toBeInTheDocument();
+    expect(screen.queryByTitle('Video player: Welcome to the course')).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(playbackCalls(api)).toHaveLength(2);
+  });
 });
 
 describe('lesson player errors', () => {
@@ -321,7 +411,7 @@ describe('lesson player errors', () => {
   });
 
   it('says a video that is still processing (409) will be ready soon', async () => {
-    playerApi(null, {
+    const api = playerApi(null, {
       'POST /learn/lessons/lesson-1/playback': apiErrorResponse(
         409,
         'VIDEO_NOT_READY',
@@ -333,6 +423,35 @@ describe('lesson player errors', () => {
     expect(await screen.findByText('This video is still being prepared')).toBeInTheDocument();
     // The rest of the lesson still shows.
     expect(screen.getByRole('heading', { level: 1, name: 'Welcome' })).toBeInTheDocument();
+    // A refusal is not asked again.
+    expect(playbackCalls(api)).toHaveLength(1);
+  });
+
+  it('retries a failing playback request (429), then offers to try again', async () => {
+    let fail = true;
+    const api = playerApi(null, {
+      'POST /learn/lessons/lesson-1/playback': () =>
+        fail
+          ? apiErrorResponse(429, 'RATE_LIMITED', 'Too many requests.')
+          : { body: { data: mockPlayback } },
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderRoute(LESSON_PATH);
+
+    await screen.findByRole('heading', { level: 1, name: 'Welcome' });
+    await waitFor(() => expect(playbackCalls(api)).toHaveLength(1));
+    await runPlaybackRetries(api);
+
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
+    expect(
+      screen.getByText('Too many attempts. Please wait a moment and try again.'),
+    ).toBeInTheDocument();
+    expect(playbackCalls(api)).toHaveLength(4);
+
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(playbackCalls(api)).toHaveLength(5);
   });
 
   it('shows a not-found state for an unknown lesson (404)', async () => {

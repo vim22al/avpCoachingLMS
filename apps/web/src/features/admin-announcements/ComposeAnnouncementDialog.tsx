@@ -5,7 +5,7 @@ import {
   MAX_PAGE_SIZE,
 } from '@avp/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type SubmitEvent } from 'react';
+import { useRef, useState, type SubmitEvent } from 'react';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Dialog } from '../../components/ui/Dialog';
@@ -25,7 +25,9 @@ const SHOWN_FIELDS = ['courseId', 'subject', 'bodyHtml'];
 
 /**
  * Writes an announcement email, then asks for confirmation naming the audience before it is
- * queued (it cannot be recalled once sent).
+ * queued (it cannot be recalled once sent). The API has no idempotency for announcements, so
+ * while one is being queued the confirmation can't be left: going back and sending again would
+ * email every student twice.
  */
 export function ComposeAnnouncementDialog({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -35,6 +37,8 @@ export function ComposeAnnouncementDialog({ onClose }: { onClose: () => void }) 
   const [bodyHtml, setBodyHtml] = useState('');
   const [clientErrors, setClientErrors] = useState<FieldErrors>({});
   const [pending, setPending] = useState<CreateAnnouncementRequest | null>(null);
+  // Set synchronously on Send (before `isPending` re-renders) and cleared once the request settles.
+  const sending = useRef(false);
 
   const courses = useQuery({
     queryKey: announcementKeys.courseOptions,
@@ -57,6 +61,9 @@ export function ComposeAnnouncementDialog({ onClose }: { onClose: () => void }) 
     },
     // Back to the form so the problem shows next to its field.
     onError: () => setPending(null),
+    onSettled: () => {
+      sending.current = false;
+    },
   });
 
   const errors = { ...apiFieldErrors(send.error), ...clientErrors };
@@ -64,6 +71,8 @@ export function ComposeAnnouncementDialog({ onClose }: { onClose: () => void }) 
 
   const review = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // Never reset a request that is still running: that would enable Send for a second POST.
+    if (sending.current) return;
     const parsed = createAnnouncementRequestSchema.safeParse({
       ...(courseId ? { courseId } : {}),
       subject,
@@ -83,19 +92,33 @@ export function ComposeAnnouncementDialog({ onClose }: { onClose: () => void }) 
     const audience = pending.courseId
       ? `every student who can access “${courseTitle(pending.courseId)}” now`
       : 'every active student with a confirmed email';
+    // Back, Escape, the close button and the backdrop do nothing while it is being queued.
+    const backToEditing = () => {
+      if (!sending.current) setPending(null);
+    };
+    const confirm = () => {
+      if (sending.current) return;
+      sending.current = true;
+      send.mutate(pending);
+    };
     return (
       <Dialog
         open
         role="alertdialog"
         title="Send this announcement?"
         initialFocus="[data-dialog-cancel]"
-        onClose={() => setPending(null)}
+        onClose={backToEditing}
         footer={
           <>
-            <Button variant="secondary" data-dialog-cancel="" onClick={() => setPending(null)}>
+            <Button
+              variant="secondary"
+              data-dialog-cancel=""
+              disabled={send.isPending}
+              onClick={backToEditing}
+            >
               Back to editing
             </Button>
-            <Button loading={send.isPending} onClick={() => send.mutate(pending)}>
+            <Button loading={send.isPending} onClick={confirm}>
               Send announcement
             </Button>
           </>

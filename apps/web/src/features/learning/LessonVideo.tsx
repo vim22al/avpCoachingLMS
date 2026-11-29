@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Skeleton } from '../../components/ui/Skeleton';
+import { isApiError } from '../../lib/api-client';
 import { formatClock } from '../../lib/duration';
 import { requestPlayback } from './api';
 import { LearnErrorView } from './LearnErrorView';
@@ -22,6 +23,16 @@ const PLAYER_ALLOW = 'accelerometer; gyroscope; autoplay; encrypted-media; pictu
 export const PLAYBACK_REFRESH_MARGIN_MS = 60_000;
 /** Never renew more often than this, even if the server sent a nearly expired token. */
 const MIN_REFRESH_DELAY_MS = 30_000;
+/** Attempts after a playback request failed for a passing reason (1 s, 2 s and 4 s later). */
+const PLAYBACK_RETRIES = 3;
+
+/**
+ * A refusal that asking again won't change: signed out, no access, not found, not ready yet.
+ * A dropped connection, 429 and 5xx (e.g. the video provider not answering) may well pass.
+ */
+function isRefusal(error: unknown): boolean {
+  return isApiError(error) && error.status >= 400 && error.status < 500 && error.status !== 429;
+}
 
 type AdapterSink = (adapter: PlayerAdapter | null) => void;
 
@@ -178,9 +189,15 @@ function MockPlayer({
 
 /**
  * Renews a Cloudflare token shortly before it expires. The caller reloads the player at the
- * position it had reached.
+ * position it had reached. When a renewal fails (`failedAt` changes), it is tried again
+ * MIN_REFRESH_DELAY_MS later while the current token keeps playing; after a refusal the caller
+ * passes no playback, which stops renewing.
  */
-function useTokenRenewal(playback: PlaybackResponse | undefined, renew: () => void) {
+function useTokenRenewal(
+  playback: PlaybackResponse | undefined,
+  failedAt: number,
+  renew: () => void,
+) {
   const renewRef = useRef(renew);
   useEffect(() => {
     renewRef.current = renew;
@@ -193,7 +210,7 @@ function useTokenRenewal(playback: PlaybackResponse | undefined, renew: () => vo
     const delay = Math.max(MIN_REFRESH_DELAY_MS, expires - Date.now() - PLAYBACK_REFRESH_MARGIN_MS);
     const timer = setTimeout(() => renewRef.current(), delay);
     return () => clearTimeout(timer);
-  }, [expiresAt]);
+  }, [expiresAt, failedAt]);
 }
 
 interface LessonVideoProps {
@@ -211,7 +228,8 @@ export function LessonVideo({ lesson, courseHref, reportProgress, onProgress }: 
     queryFn: () => requestPlayback(lesson.id),
     staleTime: Infinity,
     gcTime: 0,
-    retry: false,
+    // With the default backoff: 1 s, 2 s, then 4 s apart. A refusal is final.
+    retry: (failureCount, error) => failureCount < PLAYBACK_RETRIES && !isRefusal(error),
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -227,10 +245,16 @@ export function LessonVideo({ lesson, courseHref, reportProgress, onProgress }: 
     onReport: onProgress,
   });
 
-  useTokenRenewal(playback.data, () => {
-    if (adapter) setRestart({ at: adapter.getCurrentTime(), playing: adapter.isPlaying() });
-    void playback.refetch();
-  });
+  // Signed out, access ended, video gone: nothing more to renew.
+  const refused = playback.isError && isRefusal(playback.error);
+  useTokenRenewal(
+    refused ? undefined : playback.data,
+    playback.isError ? playback.errorUpdatedAt : 0,
+    () => {
+      if (adapter) setRestart({ at: adapter.getCurrentTime(), playing: adapter.isPlaying() });
+      void playback.refetch();
+    },
+  );
 
   if (playback.isPending) {
     return (
@@ -240,11 +264,22 @@ export function LessonVideo({ lesson, courseHref, reportProgress, onProgress }: 
       </div>
     );
   }
-  if (playback.isError) {
-    return <LearnErrorView error={playback.error} courseHref={courseHref} compact />;
-  }
 
   const data = playback.data;
+  // The error view is for when there is nothing to play, or the server refused. A renewal that
+  // failed for a passing reason keeps the current player: its token still works for about a
+  // minute, and the renewal is tried again.
+  if (data === undefined || refused) {
+    return (
+      <LearnErrorView
+        error={playback.error}
+        courseHref={courseHref}
+        compact
+        onRetry={() => void playback.refetch()}
+      />
+    );
+  }
+
   const startSeconds = restart?.at ?? data.resumePositionSeconds;
   const common = {
     title: data.title,

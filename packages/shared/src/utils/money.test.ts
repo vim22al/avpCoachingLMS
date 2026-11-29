@@ -6,8 +6,11 @@ describe('formatPaise', () => {
     expect(formatPaise(499900)).toBe('₹4,999');
   });
 
-  it('keeps paise when present', () => {
+  it('keeps paise when present, always with two digits', () => {
     expect(formatPaise(12345)).toBe('₹123.45');
+    // 10 % off ₹4,999: shown as on any receipt, not "₹4,499.1".
+    expect(formatPaise(449910)).toBe('₹4,499.10');
+    expect(formatPaise(5)).toBe('₹0.05');
   });
 
   it('uses Indian digit grouping', () => {
@@ -19,6 +22,7 @@ describe('formatSignedPaise', () => {
   it('formats net amounts below zero instead of throwing', () => {
     expect(formatSignedPaise(-50000)).toBe('-₹500');
     expect(formatSignedPaise(-12345)).toBe('-₹123.45');
+    expect(formatSignedPaise(-449910)).toBe('-₹4,499.10');
     expect(formatSignedPaise(0)).toBe('₹0');
     expect(formatSignedPaise(499900)).toBe('₹4,999');
   });

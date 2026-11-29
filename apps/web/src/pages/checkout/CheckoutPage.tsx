@@ -13,7 +13,7 @@ import { ErrorState } from '../../components/ui/ErrorState';
 import { Field, Input } from '../../components/ui/Input';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { RequireAuth } from '../../features/auth/guards';
-import { useAuth } from '../../features/auth/hooks';
+import { useAuth, useRecheckWhileUnverified } from '../../features/auth/hooks';
 import { ResendVerificationButton } from '../../features/auth/ResendVerificationButton';
 import { fetchQuote } from '../../features/checkout/api';
 import { MockPaymentDialog } from '../../features/checkout/MockPaymentDialog';
@@ -63,6 +63,8 @@ function QuoteRefusal({ error, course }: { error: unknown; course: PublicCourseD
 }
 
 function VerifyEmailNotice({ email }: { email: string }) {
+  // Coming back from the link (opened in another tab) re-reads the account: Pay appears.
+  useRecheckWhileUnverified();
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-warning/30 bg-warning-light p-4">
       <div className="flex gap-3 text-sm text-ink">

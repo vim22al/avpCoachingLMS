@@ -183,6 +183,20 @@ export function createAuthService({ prisma, emailService, logger, env }: AuthSer
         // count below and the device/session written after it are a single atomic step, and
         // the child inserts cannot deadlock with the lastLoginAt update.
         await lockUserRow(tx, user.id);
+        // The password was verified before this transaction (Argon2 takes a moment). A password
+        // reset or change that committed meanwhile revoked every session, and a session made
+        // now would outlive it; the same goes for a suspension. So both are read again under
+        // the lock (those changes update the user row, so they wait for it or went first).
+        const current = await tx.user.findUnique({
+          where: { id: user.id },
+          select: { passwordHash: true, status: true },
+        });
+        if (!current || current.passwordHash !== found.passwordHash) {
+          throw new AppError(401, 'INVALID_CREDENTIALS', 'Incorrect email or password.');
+        }
+        if (current.status !== 'ACTIVE') {
+          throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This account has been suspended.');
+        }
         const existingDevice = await tx.userDevice.findUnique({
           where: { keyHash },
           select: { id: true },

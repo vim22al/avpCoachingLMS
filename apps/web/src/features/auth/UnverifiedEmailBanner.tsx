@@ -1,10 +1,14 @@
 import { MailWarning } from 'lucide-react';
-import { useAuth } from './hooks';
+import { useAuth, useRecheckWhileUnverified } from './hooks';
 import { ResendVerificationButton } from './ResendVerificationButton';
 
-/** Reminds a signed-in user to verify their email; buying needs it (owner decision D7). */
+/**
+ * Reminds a signed-in user to verify their email; buying needs it (owner decision D7). It goes
+ * away when the user comes back from the emailed link, which opens in another tab.
+ */
 export function UnverifiedEmailBanner() {
   const { user } = useAuth();
+  useRecheckWhileUnverified();
   if (!user || user.emailVerified) return null;
 
   return (

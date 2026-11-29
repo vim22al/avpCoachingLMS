@@ -52,7 +52,11 @@ const server = app.listen(env.PORT, (error) => {
 });
 
 let shuttingDown = false;
-function shutdown(signal: string): void {
+/**
+ * Stops taking requests, lets background tasks finish and exits. `exitCode` 1 after a crash, so
+ * a supervisor such as systemd with Restart=on-failure starts the API again.
+ */
+function shutdown(signal: string, exitCode = 0): void {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info({ signal }, 'Shutting down');
@@ -63,7 +67,7 @@ function shutdown(signal: string): void {
     settleBackgroundTasks()
       .then(() => prisma.$disconnect())
       .catch((err: unknown) => logger.error({ err }, 'Error disconnecting from database'))
-      .finally(() => process.exit(0));
+      .finally(() => process.exit(exitCode));
   });
 }
 
@@ -71,5 +75,5 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('unhandledRejection', (reason) => {
   logger.fatal({ err: reason }, 'Unhandled promise rejection');
-  shutdown('unhandledRejection');
+  shutdown('unhandledRejection', 1);
 });

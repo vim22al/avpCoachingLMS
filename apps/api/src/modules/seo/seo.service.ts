@@ -45,6 +45,8 @@ export const ROBOTS_DISALLOW = ['/dashboard', '/admin', '/api', '/learn', '/chec
 
 const STATIC_SITEMAP_PATHS = ['/', '/courses', '/contact'];
 const DEFAULTS_TTL_MS = 30_000;
+/** Same as the sitemap's Cache-Control max-age: at most one pair of queries a minute. */
+const SITEMAP_TTL_MS = 60_000;
 
 export function escapeXml(value: string): string {
   return value
@@ -103,6 +105,37 @@ export function createSeoService({ prisma, storage, siteService, appUrl }: SeoSe
     };
     cached = { at: now, value };
     return value;
+  }
+
+  let sitemap: { at: number; value: Promise<string> } | null = null;
+  async function buildSitemap(): Promise<string> {
+    const [courses, pages] = await Promise.all([
+      prisma.course.findMany({
+        where: publicListWhere,
+        orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+        select: { slug: true, updatedAt: true },
+      }),
+      prisma.pageContent.findMany({
+        where: { isPublished: true },
+        orderBy: { slug: 'asc' },
+        select: { slug: true, updatedAt: true },
+      }),
+    ]);
+    const entry = (path: string, lastmod?: Date) =>
+      `  <url><loc>${escapeXml(`${origin}${path}`)}</loc>${
+        lastmod ? `<lastmod>${lastmod.toISOString().slice(0, 10)}</lastmod>` : ''
+      }</url>`;
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...STATIC_SITEMAP_PATHS.map((path) => entry(path)),
+      ...courses.map((course) =>
+        entry(`/courses/${encodeURIComponent(course.slug)}`, course.updatedAt),
+      ),
+      ...pages.map((page) => entry(`/p/${encodeURIComponent(page.slug)}`, page.updatedAt)),
+      '</urlset>',
+      '',
+    ].join('\n');
   }
 
   return {
@@ -192,35 +225,20 @@ export function createSeoService({ prisma, storage, siteService, appUrl }: SeoSe
       return { ...base, noindex: isPrivate };
     },
 
-    /** /sitemap.xml — static public routes, published public courses, published pages. */
-    async sitemapXml(): Promise<string> {
-      const [courses, pages] = await Promise.all([
-        prisma.course.findMany({
-          where: publicListWhere,
-          orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
-          select: { slug: true, updatedAt: true },
-        }),
-        prisma.pageContent.findMany({
-          where: { isPublished: true },
-          orderBy: { slug: 'asc' },
-          select: { slug: true, updatedAt: true },
-        }),
-      ]);
-      const entry = (path: string, lastmod?: Date) =>
-        `  <url><loc>${escapeXml(`${origin}${path}`)}</loc>${
-          lastmod ? `<lastmod>${lastmod.toISOString().slice(0, 10)}</lastmod>` : ''
-        }</url>`;
-      return [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-        ...STATIC_SITEMAP_PATHS.map((path) => entry(path)),
-        ...courses.map((course) =>
-          entry(`/courses/${encodeURIComponent(course.slug)}`, course.updatedAt),
-        ),
-        ...pages.map((page) => entry(`/p/${encodeURIComponent(page.slug)}`, page.updatedAt)),
-        '</urlset>',
-        '',
-      ].join('\n');
+    /**
+     * /sitemap.xml — static public routes, published public courses, published pages. Cached for
+     * a minute (concurrent requests share one build): every request would otherwise run two
+     * unbounded queries.
+     */
+    sitemapXml(now = Date.now()): Promise<string> {
+      if (sitemap && now - sitemap.at < SITEMAP_TTL_MS) return sitemap.value;
+      const value = buildSitemap();
+      sitemap = { at: now, value };
+      // A failed build is not kept: the next request tries again.
+      value.catch(() => {
+        if (sitemap?.value === value) sitemap = null;
+      });
+      return value;
     },
 
     /** /robots.txt */

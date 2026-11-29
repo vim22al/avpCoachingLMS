@@ -15,6 +15,7 @@ import { AppError } from '../../utils/app-error.js';
 import { isRetryableWebhook } from '../../utils/webhook-events.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
+import { revokeCertificateWithEnrollment } from '../certificates/certificate-revocation.js';
 import { isUniqueViolation, notFound } from '../courses/course-helpers.js';
 import type { EmailService } from '../email/email.service.js';
 import { createEnrollment } from '../enrollments/enrollments.service.js';
@@ -57,12 +58,17 @@ export interface ApplyResult {
 /** Orders that hold money (captured at some point). */
 export const ORDER_CAPTURED_STATUSES: OrderStatus[] = ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'];
 
+/** Which email a payment outcome sends: paid with access, paid without access, or failed. */
+type OrderEmail = 'paid' | 'paid-no-access' | 'failed';
+
 /** How long a refund whose create call got no answer waits before it counts as failed. */
 const UNCONFIRMED_REFUND_GRACE_MS = 60 * 60_000;
 /** Reconcile looks at pending orders older than this (the verify call normally settles them). */
 export const RECONCILE_AFTER_MS = 15 * 60_000;
 /** Cleanup cancels pending orders older than this (abandoned checkouts). */
 export const STALE_ORDER_MS = 2 * 60 * 60_000;
+/** Reconcile re-reads failed and cancelled orders this young, in case of a late capture. */
+export const LATE_CAPTURE_WINDOW_MS = 3 * 24 * 60 * 60_000;
 const BATCH_SIZE = 100;
 
 const orderLockSelect = {
@@ -106,14 +112,15 @@ async function hasLivePayment(tx: Tx, orderId: string): Promise<boolean> {
  * student (source PURCHASE). Enrollment is idempotent per order. If the student cannot be
  * enrolled (e.g. they already have access through another order), the money stays recorded and
  * the problem is logged and audit-logged; the admin overview lists such orders ("paid without
- * enrollment") until someone refunds or enrolls them.
+ * enrollment") until someone refunds or enrolls them. Returns whether the order now has an
+ * enrollment, so the student is not told "the course is in your dashboard" when it is not.
  */
 export async function fulfilOrder(
   tx: Tx,
   order: Pick<LockedOrder, 'id' | 'userId' | 'status' | 'items'>,
   now: Date,
   logger: Logger,
-): Promise<void> {
+): Promise<{ enrolled: boolean }> {
   if (order.status !== 'PAID') {
     await tx.order.update({ where: { id: order.id }, data: { status: 'PAID', paidAt: now } });
   }
@@ -121,7 +128,8 @@ export async function fulfilOrder(
     logger.warn({ orderId: order.id }, 'coupon.late_confirm');
   }
   const existing = await tx.enrollment.count({ where: { orderId: order.id } });
-  if (existing > 0) return;
+  if (existing > 0) return { enrolled: true };
+  let enrolled = false;
   for (const item of order.items) {
     try {
       await createEnrollment(tx, {
@@ -135,6 +143,7 @@ export async function fulfilOrder(
         allowedCourseStatuses: ['PUBLISHED', 'ARCHIVED'],
         now,
       });
+      enrolled = true;
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       logger.error(
@@ -150,6 +159,7 @@ export async function fulfilOrder(
       });
     }
   }
+  return { enrolled };
 }
 
 export function createPaymentService({
@@ -162,7 +172,7 @@ export function createPaymentService({
   const appUrl = env.APP_URL.replace(/\/$/, '');
   const gatewayName = gateway.name.toUpperCase();
 
-  async function sendOrderEmail(orderId: string, kind: 'paid' | 'failed'): Promise<void> {
+  async function sendOrderEmail(orderId: string, kind: OrderEmail): Promise<void> {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
       select: {
@@ -188,6 +198,18 @@ export function createPaymentService({
           courseTitle: item.courseTitleSnapshot,
           amount: formatPaise(order.totalPaise),
           courseUrl: `${appUrl}/learn/${item.courseId}`,
+        },
+      });
+    } else if (kind === 'paid-no-access') {
+      await emailService.send({
+        template: 'payment.received-no-access',
+        to: order.user.email,
+        userId: order.user.id,
+        data: {
+          name: order.user.name,
+          orderNumber: order.orderNumber,
+          courseTitle: item.courseTitleSnapshot,
+          amount: formatPaise(order.totalPaise),
         },
       });
     } else {
@@ -216,7 +238,7 @@ export function createPaymentService({
     source: GatewaySource,
   ): Promise<ApplyResult> {
     const now = new Date();
-    type Outcome = ApplyResult & { email: 'paid' | 'failed' | null };
+    type Outcome = ApplyResult & { email: OrderEmail | null };
     const result = await runTransaction(prisma, async (tx): Promise<Outcome> => {
       let email: Outcome['email'] = null;
       const order = await lockOrder(tx, orderId);
@@ -310,9 +332,9 @@ export function createPaymentService({
         if (orderStatus !== 'PENDING') {
           logger.error({ ...context, orderStatus }, 'payment.captured_after_order_closed');
         }
-        await fulfilOrder(tx, order, now, logger);
+        const { enrolled } = await fulfilOrder(tx, order, now, logger);
         orderStatus = 'PAID';
-        email = 'paid';
+        email = enrolled ? 'paid' : 'paid-no-access';
         changed = true;
       } else if (
         row.status === 'FAILED' &&
@@ -352,11 +374,34 @@ export function createPaymentService({
 
   // ─────────────── Refunds (ARCHITECTURE.md §6.4) ───────────────
 
-  async function revokeOrderEnrollments(tx: Tx, orderId: string, now: Date): Promise<number> {
+  /**
+   * Revokes the order's enrollments after a refund that takes access away, and the students'
+   * certificates for those courses with them (certificate-revocation.ts).
+   */
+  async function revokeOrderEnrollments(
+    tx: Tx,
+    orderId: string,
+    now: Date,
+    actorUserId: string | null,
+  ): Promise<number> {
+    const where = { orderId, status: { in: ['ACTIVE' as const, 'EXPIRED' as const] } };
+    const enrollments = await tx.enrollment.findMany({
+      where,
+      select: { userId: true, courseId: true },
+    });
     const result = await tx.enrollment.updateMany({
-      where: { orderId, status: { in: ['ACTIVE', 'EXPIRED'] } },
+      where,
       data: { status: 'REVOKED', activeKey: null, revokedAt: now, revokedReason: 'Refunded' },
     });
+    for (const { userId, courseId } of enrollments) {
+      await revokeCertificateWithEnrollment(tx, {
+        userId,
+        courseId,
+        reason: 'Revoked with the enrollment: the course purchase was refunded',
+        actorUserId,
+        now,
+      });
+    }
     return result.count;
   }
 
@@ -446,7 +491,7 @@ export function createPaymentService({
       if (outcome === 'processed') {
         await settleOrderAfterRefund(tx, payment.orderId);
         if (refund.revokeEnrollment)
-          revoked = await revokeOrderEnrollments(tx, payment.orderId, now);
+          revoked = await revokeOrderEnrollments(tx, payment.orderId, now, refund.requestedById);
       }
       await recordAudit(tx, {
         actorUserId: null,
@@ -797,36 +842,45 @@ export function createPaymentService({
 
     /**
      * The `reconcile-payments` job (ARCHITECTURE.md §8): pending orders older than 15 minutes,
-     * authorized payments and pending refunds are re-read from the gateway. One failure does not
-     * stop the batch.
+     * failed and cancelled orders of the last 3 days, authorized payments and pending refunds
+     * are re-read from the gateway. One failure does not stop the batch.
      */
     async reconcile(now = new Date()): Promise<{ checked: number; failed: number }> {
       let checked = 0;
       let failed = 0;
-      const orders = await prisma.order.findMany({
-        where: {
-          status: 'PENDING',
-          gatewayOrderId: { not: null },
-          createdAt: { lte: new Date(now.getTime() - RECONCILE_AFTER_MS) },
-        },
-        orderBy: { updatedAt: 'asc' },
-        take: BATCH_SIZE,
-        select: { id: true, gatewayOrderId: true },
-      });
-      for (const order of orders) {
-        checked += 1;
-        try {
-          await syncOrder(order, 'reconcile');
-          // Touch the row so the next run starts with orders not looked at recently.
-          await prisma.order.updateMany({
-            where: { id: order.id, status: 'PENDING' },
-            data: { updatedAt: now },
-          });
-        } catch (err) {
-          failed += 1;
-          logger.warn({ err, orderId: order.id }, 'Payment reconcile failed');
+      const syncBatch = async (where: Prisma.OrderWhereInput, statuses: OrderStatus[]) => {
+        const orders = await prisma.order.findMany({
+          where: { ...where, status: { in: statuses }, gatewayOrderId: { not: null } },
+          orderBy: { updatedAt: 'asc' },
+          take: BATCH_SIZE,
+          select: { id: true, gatewayOrderId: true },
+        });
+        for (const order of orders) {
+          checked += 1;
+          try {
+            await syncOrder(order, 'reconcile');
+            // Touch the row so the next run starts with orders not looked at recently.
+            await prisma.order.updateMany({
+              where: { id: order.id, status: { in: statuses } },
+              data: { updatedAt: now },
+            });
+          } catch (err) {
+            failed += 1;
+            logger.warn({ err, orderId: order.id }, 'Payment reconcile failed');
+          }
         }
-      }
+      };
+      const settledBefore = new Date(now.getTime() - RECONCILE_AFTER_MS);
+      await syncBatch({ createdAt: { lte: settledBefore } }, ['PENDING']);
+      // A bank can confirm a UPI/netbanking payment after the order was closed as failed or
+      // cancelled, and Razorpay then captures it. The webhook normally reports that; this
+      // catches a lost webhook, which would otherwise leave the money taken without access.
+      await syncBatch(
+        {
+          createdAt: { gte: new Date(now.getTime() - LATE_CAPTURE_WINDOW_MS), lte: settledBefore },
+        },
+        ['FAILED', 'CANCELLED'],
+      );
       const payments = await prisma.payment.findMany({
         where: {
           OR: [{ status: 'AUTHORIZED' }, { refunds: { some: { status: 'PENDING' } } }],

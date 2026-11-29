@@ -14,6 +14,14 @@ export interface EmailTemplateData {
     courseUrl: string;
   };
   'payment.failed': { name: string; orderNumber: string; courseTitle: string; retryUrl: string };
+  // Money captured but no enrollment could be created (e.g. the student already had access);
+  // the order is listed on the admin overview until someone refunds or enrolls.
+  'payment.received-no-access': {
+    name: string;
+    orderNumber: string;
+    courseTitle: string;
+    amount: string;
+  };
   // Support reply (Phase 9). Contact-form tickets have no account, so the reply text is in the
   // email; `ticketUrl` is set only for tickets of a signed-up student.
   'support.reply': { name: string; subject: string; reply: string; ticketUrl: string | null };
@@ -212,6 +220,16 @@ const RENDERERS: Renderers = {
       ],
       action: { label: 'Try again', url: data.retryUrl },
       footnote: 'If you keep having trouble, reply to this email or contact support.',
+    }),
+  'payment.received-no-access': (data, ctx) =>
+    layout(ctx, {
+      subject: `We received your payment for ${data.courseTitle}`,
+      greetingName: data.name,
+      paragraphs: [
+        `We received your payment of ${data.amount} for “${data.courseTitle}” (order ${data.orderNumber}), but we could not add the course to your account automatically, for example because you already have access to it.`,
+        'Our team can see this order and will either refund the payment or sort out your access. You do not need to pay again.',
+      ],
+      footnote: `If you have questions, reply to this email or contact support. Your orders are under Purchases at ${ctx.appUrl}/dashboard/purchases.`,
     }),
   'support.reply': (data, ctx) =>
     layout(ctx, {

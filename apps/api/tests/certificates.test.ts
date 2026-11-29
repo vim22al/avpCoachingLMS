@@ -190,6 +190,54 @@ describe('certificates', () => {
     expect(audit).not.toBeNull();
   });
 
+  it('is revoked with the enrollment, and issued again once access returns', async () => {
+    const [cert] = await prisma.certificate.findMany({
+      where: { userId: ids.s2, courseId, revokedAt: null },
+    });
+    expect(cert).toBeDefined();
+    const enrollment = await prisma.enrollment.findFirstOrThrow({
+      where: { userId: ids.s2, courseId, status: 'ACTIVE' },
+    });
+    expectStatus(
+      await call(admin, 'post', `/admin/enrollments/${enrollment.id}/revoke`, {
+        reason: 'Refund agreed by phone',
+      }),
+      200,
+    );
+    const revoked = await prisma.certificate.findUniqueOrThrow({ where: { id: cert!.id } });
+    expect(revoked).toMatchObject({
+      activeKey: null,
+      revokedById: null,
+      revokedReason: 'Revoked with the enrollment: Refund agreed by phone',
+    });
+    const verify = expectStatus(
+      await request(app).get(`${API}/certificates/${cert!.certificateNumber}`),
+      200,
+    );
+    expect(verify.body.data).toMatchObject({ valid: false, revoked: true });
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'certificate.revoke', entityId: cert!.id },
+    });
+    expect(audit).toMatchObject({ actorUserId: ids.admin });
+    // Without access it stays revoked, even though every lesson is still complete.
+    expect(await service.issueIfComplete(ids.s2, courseId)).toBe('exists');
+
+    // Enrolled again: listing the certificates issues a new one; the old one stays revoked.
+    expectStatus(
+      await call(admin, 'post', '/admin/enrollments', {
+        userId: ids.s2,
+        courseId,
+        reason: 'Bought the course again',
+      }),
+      201,
+    );
+    const s2 = await signedInAgent(app, emails.s2);
+    const list = expectStatus(await s2.get(`${API}/me/certificates`), 200).body
+      .data as MyCertificate[];
+    expect(list.map((c) => c.revoked).sort()).toEqual([false, true]);
+    expect(list.find((c) => !c.revoked)?.certificateNumber).not.toBe(cert!.certificateNumber);
+  });
+
   it('keeps verification working when the flag is turned off', async () => {
     await setFeature(prisma, 'certificates', false);
     const verify = expectStatus(

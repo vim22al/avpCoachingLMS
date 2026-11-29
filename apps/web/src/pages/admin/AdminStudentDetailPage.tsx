@@ -531,7 +531,7 @@ function StudentView({ student }: { student: AdminStudentDetail }) {
       {dialog?.kind === 'revoke' && (
         <ReasonDialog
           title={`Remove access to ${dialog.enrollment.course.title}?`}
-          description="The student can no longer open the course. Their progress is kept."
+          description="The student can no longer open the course, and their certificate for it (if any) is revoked. Their progress is kept."
           confirmLabel="Remove access"
           reasonRequired
           destructive

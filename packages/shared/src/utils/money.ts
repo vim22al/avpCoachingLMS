@@ -1,11 +1,22 @@
 // All authoritative amounts are integer paise. These helpers are for display only.
 
-const inrFormatter = new Intl.NumberFormat('en-IN', {
+// Whole rupees without decimals ("₹4,999"); with paise always two digits ("₹4,499.10", never
+// "₹4,499.1", which a 10 % coupon on ₹4,999 would otherwise show on the Pay button).
+const wholeRupees = new Intl.NumberFormat('en-IN', {
   style: 'currency',
   currency: 'INR',
-  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+const withPaise = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+
+function formatInr(paise: number): string {
+  return (paise % 100 === 0 ? wholeRupees : withPaise).format(paise / 100);
+}
 
 export function assertPaise(value: number): void {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -16,7 +27,7 @@ export function assertPaise(value: number): void {
 /** Formats integer paise as an INR string, e.g. 499900 → "₹4,999". */
 export function formatPaise(paise: number): string {
   assertPaise(paise);
-  return inrFormatter.format(paise / 100);
+  return formatInr(paise);
 }
 
 /**
@@ -26,5 +37,5 @@ export function formatPaise(paise: number): string {
  */
 export function formatSignedPaise(paise: number): string {
   if (!Number.isSafeInteger(paise)) throw new RangeError(`Invalid paise amount: ${paise}`);
-  return inrFormatter.format(paise / 100);
+  return formatInr(paise);
 }

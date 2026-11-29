@@ -11,7 +11,7 @@ import { formatDateTime } from '../../lib/dates';
 import { errorMessage } from '../../lib/form-errors';
 import { effectivePricePaise, formatPrice } from '../../lib/money';
 import { loginPathFor } from '../../lib/safe-next';
-import { useAuth } from '../auth/hooks';
+import { useAuth, useRecheckWhileUnverified } from '../auth/hooks';
 import { ResendVerificationButton } from '../auth/ResendVerificationButton';
 import { checkoutPath } from '../checkout/paths';
 import { studentKeys } from '../student/query-keys';
@@ -100,6 +100,8 @@ function AccessNote({ access }: { access: CourseAccessResponse }) {
  */
 export function EnrollmentPanel({ course }: { course: PublicCourseDetail }) {
   const { user, isLoading } = useAuth();
+  // The verification link opens in another tab: coming back here unlocks free enrollment.
+  useRecheckWhileUnverified();
   const { pathname } = useLocation();
   const price = effectivePricePaise(course.pricePaise, course.salePricePaise);
   const free = price === 0;

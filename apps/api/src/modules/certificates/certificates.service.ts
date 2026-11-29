@@ -22,14 +22,17 @@ import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
 import { isUniqueViolation, notFound, toIso } from '../courses/course-helpers.js';
 import { progressCounts } from '../learning/learning.service.js';
 import { assertFeatureEnabled, isFeatureEnabled } from '../settings/feature-flags.js';
+import { certificateActiveKey, revokedWithEnrollment } from './certificate-revocation.js';
 
 // Certificates of completion (PRD §4.14, docs/API.md §4 and §9; contracts in
 // packages/shared/src/schemas/certificates.ts).
 // - Issued once per student and course when every published lesson is complete: right after the
 //   completing progress report / "mark complete" / quiz pass, and on GET /me/certificates for
 //   courses completed while the feature was off. Concurrent completions create one certificate:
-//   `activeKey` is unique. A student who already has one (even revoked) never gets another
-//   automatically — a revocation is deliberate.
+//   `activeKey` is unique. A student whose certificate an admin revoked never gets another
+//   automatically — that revocation is deliberate. One revoked with the student's enrollment
+//   (refund or enrollment revoke, certificate-revocation.ts) is replaced once they have access
+//   again and the course is complete.
 // - Flag off: student and admin routes are 404 and nothing is issued; public verification of
 //   certificates already issued keeps working (a certificate on someone's CV must stay
 //   checkable).
@@ -48,7 +51,12 @@ export function newCertificateNumber(): string {
   return `CERT-${groups.join('-')}`;
 }
 
-export const certificateActiveKey = (userId: string, courseId: string) => `${userId}:${courseId}`;
+export { certificateActiveKey };
+
+/** Certificates that stop a new one being issued: valid ones, and ones an admin revoked. */
+const blockingCertificate = {
+  OR: [{ revokedAt: null }, { revokedById: { not: null } }],
+} as const satisfies Prisma.CertificateWhereInput;
 
 export type IssueOutcome = 'issued' | 'exists' | 'incomplete' | 'disabled';
 
@@ -118,10 +126,21 @@ export function createCertificateService({ prisma, logger }: CertificateServiceD
     const counts = (await progressCounts(prisma, userId, [courseId])).get(courseId);
     if (!counts || counts.total === 0 || counts.completed < counts.total) return 'incomplete';
     const existing = await prisma.certificate.findFirst({
-      where: { userId, courseId },
+      where: { userId, courseId, ...blockingCertificate },
       select: { id: true },
     });
     if (existing) return 'exists';
+    // Only a certificate revoked with an earlier enrollment: a new one needs access again (a
+    // refunded student must not get it back by finishing a free preview lesson).
+    const revokedEarlier = await prisma.certificate.count({
+      where: { userId, courseId, ...revokedWithEnrollment },
+    });
+    if (revokedEarlier > 0) {
+      const active = await prisma.enrollment.count({
+        where: { userId, courseId, status: 'ACTIVE' },
+      });
+      if (active === 0) return 'exists';
+    }
     for (let attempt = 1; ; attempt += 1) {
       try {
         const created = await prisma.certificate.create({
@@ -141,7 +160,7 @@ export function createCertificateService({ prisma, logger }: CertificateServiceD
         // Another request issued it first (activeKey), or — practically never — the random
         // number already exists: then try a new number.
         const raced = await prisma.certificate.findFirst({
-          where: { userId, courseId },
+          where: { userId, courseId, ...blockingCertificate },
           select: { id: true },
         });
         if (raced || attempt >= 3) return 'exists';
@@ -155,7 +174,10 @@ export function createCertificateService({ prisma, logger }: CertificateServiceD
       where: {
         userId,
         status: 'ACTIVE',
-        course: { status: { not: 'DRAFT' }, certificates: { none: { userId } } },
+        course: {
+          status: { not: 'DRAFT' },
+          certificates: { none: { userId, ...blockingCertificate } },
+        },
       },
       select: { courseId: true },
     });

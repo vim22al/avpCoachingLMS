@@ -1,5 +1,6 @@
 import type { AuthUser, LoginRequest, RegisterRequest } from '@avp/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { ApiError, clearCsrfToken, getCsrfToken } from '../../lib/api-client';
 import * as authApi from './api';
 import { authKeys } from './query-keys';
@@ -45,6 +46,29 @@ export function useCurrentUser() {
     queryFn: authApi.fetchMe,
     staleTime: 5 * 60_000,
   });
+}
+
+/**
+ * While the signed-in user's email is unverified, reads GET /auth/me again whenever the page
+ * comes back into view or gets the focus. The emailed link opens (and verifies) in another tab
+ * or app, so a page waiting for it (checkout, free enrollment) unlocks without a reload. Focus
+ * and visibility often change together; they share one request.
+ */
+export function useRecheckWhileUnverified(): void {
+  const { data: user, refetch } = useCurrentUser();
+  const unverified = user?.emailVerified === false;
+  useEffect(() => {
+    if (!unverified) return;
+    const recheck = () => {
+      if (document.visibilityState !== 'hidden') void refetch({ cancelRefetch: false });
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+    };
+  }, [unverified, refetch]);
 }
 
 export interface AuthState {

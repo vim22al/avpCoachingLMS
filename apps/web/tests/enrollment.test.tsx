@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { apiErrorResponse, mockApi, signedInAs, STUDENT, TEST_CSRF_TOKEN } from './helpers/api';
@@ -78,6 +78,22 @@ describe('course page enrollment', () => {
     expect(await screen.findByRole('button', { name: 'Enroll for free' })).toBeDisabled();
     expect(screen.getByText(/Verify your email address to enroll/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Resend verification email' })).toBeInTheDocument();
+  });
+
+  it('enables free enrollment once the email is verified in another tab', async () => {
+    let user = { ...STUDENT, emailVerified: false };
+    courseApi(courseAccess(), { 'GET /auth/me': () => ({ body: { data: { user } } }) });
+    renderRoute('/courses/free-course');
+
+    expect(await screen.findByRole('button', { name: 'Enroll for free' })).toBeDisabled();
+    // The emailed link verifies the address in another window; the student clicks back here.
+    user = { ...STUDENT, emailVerified: true };
+    fireEvent.focus(window);
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Enroll for free' })).toBeEnabled(),
+    );
+    expect(screen.queryByText(/Verify your email address to enroll/)).not.toBeInTheDocument();
   });
 
   it('explains an ALREADY_ENROLLED answer and re-checks access', async () => {

@@ -181,7 +181,7 @@ export function RefundDialog({ payment, onClose }: { payment: AdminPayment; onCl
               checked={enrollmentAction === 'REVOKE'}
               onChange={() => setAction('REVOKE')}
             />
-            Remove the student’s access to the course
+            Remove the student’s access to the course (and revoke its certificate, if any)
           </label>
           <label className="flex items-start gap-2 text-sm text-ink">
             <input

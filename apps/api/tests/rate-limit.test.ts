@@ -13,6 +13,7 @@ import {
   postWithCsrf,
   signedInAgent,
 } from './helpers/auth.js';
+import { learningFixtures } from './helpers/learning.js';
 import { buildTestAppWithDeps, disconnectTestPrisma } from './helpers/test-app.js';
 
 // Limits are disabled in other test files; here they are on, with a fresh in-memory store per app.
@@ -215,5 +216,50 @@ describe('rate limits', () => {
     }
     expect((await visitor.get(`${API}/auth/csrf`)).status).toBe(429);
     expect((await studentB.get(`${API}/auth/me`)).status).toBe(200);
+  });
+
+  it('playback: 60 per minute per student, so a classroom on one IP is not one bucket', async () => {
+    const { app, prisma } = appWithLimits();
+    const fx = learningFixtures(prisma, 'ratelimit-playback');
+    const [adminEmail, first, second] = [
+      emailFor('playback-admin'),
+      emailFor('playback-a'),
+      emailFor('playback-b'),
+    ];
+    usedEmails.push(adminEmail, first, second);
+    const admin = await createTestUser(prisma, { email: adminEmail, role: 'ADMIN' });
+    const studentRows = [
+      await createTestUser(prisma, { email: first }),
+      await createTestUser(prisma, { email: second }),
+    ];
+    const course = await fx.course();
+    const lessonId = await fx.lesson(course, { videoAssetId: await fx.video(admin.id) });
+    for (const row of studentRows) await fx.enroll(row.id, course.courseId);
+    try {
+      const studentA = await signedInAgent(app, first);
+      const studentB = await signedInAgent(app, second);
+      const play = (agent: typeof studentA) =>
+        postWithCsrf(agent, `/learn/lessons/${lessonId}/playback`);
+
+      for (let i = 0; i < 60; i += 1) expect((await play(studentA)).status).toBe(200);
+      expect((await play(studentA)).status).toBe(429);
+      // Same IP, own bucket.
+      expect((await play(studentB)).status).toBe(200);
+    } finally {
+      await fx.cleanup(studentRows.map((row) => row.id));
+    }
+  });
+
+  it('pages and the sitemap: 300 per minute per IP, apart from the API limits', async () => {
+    const { app } = appWithLimits();
+    for (let i = 0; i < 300; i += 1) {
+      expect((await request(app).get('/sitemap.xml')).status).toBe(200);
+    }
+    const blocked = await request(app).get('/sitemap.xml');
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers['retry-after']).toBeDefined();
+    // robots.txt needs no database and the API has its own buckets.
+    expect((await request(app).get('/robots.txt')).status).toBe(200);
+    expect((await request(app).get(`${API}/auth/csrf`)).status).toBe(200);
   });
 });

@@ -7,6 +7,21 @@ import { AppError, type ApiErrorExtra } from '../utils/app-error.js';
 interface HttpErrorLike {
   status?: unknown;
   type?: unknown;
+  expose?: unknown;
+}
+
+/**
+ * The status of a request error raised by Express itself, or null: the router's URIError for a
+ * malformed %-escape in a path parameter (status 400), or a body parser's http-error (`type`
+ * like `charset.unsupported`, `expose` set for 4xx). Other errors that merely carry a `status`
+ * (e.g. a provider's answer) are not the client's fault and stay 500.
+ */
+function clientErrorStatus(err: unknown): number | null {
+  const httpError = err as HttpErrorLike;
+  const status = typeof httpError.status === 'number' ? httpError.status : null;
+  if (status === null || status < 400 || status > 499) return null;
+  if (err instanceof URIError) return status;
+  return httpError.expose === true && typeof httpError.type === 'string' ? status : null;
 }
 
 const BUSY_RETRY_AFTER_SECONDS = 2;
@@ -64,6 +79,18 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, next) 
   }
   if (httpError.type === 'entity.parse.failed') {
     sendError(res, requestId, 400, 'VALIDATION_ERROR', 'Malformed JSON body');
+    return;
+  }
+  // Any other bad request Express rejects (malformed URL escape, unsupported charset or content
+  // encoding, aborted body): the client's fault, so 4xx and a warning, not a 500 error alert.
+  const clientStatus = clientErrorStatus(err);
+  if (clientStatus !== null) {
+    req.log.warn({ err }, 'Bad request');
+    if (clientStatus === 415) {
+      sendError(res, requestId, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported body encoding');
+    } else {
+      sendError(res, requestId, 400, 'VALIDATION_ERROR', 'Malformed request');
+    }
     return;
   }
 

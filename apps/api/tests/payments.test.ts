@@ -16,6 +16,7 @@ import type {
 } from '@avp/shared';
 import { createLogger } from '../src/config/logger.js';
 import { parseEnv } from '../src/config/env.js';
+import { newCertificateNumber } from '../src/modules/certificates/certificates.service.js';
 import { createEmailService } from '../src/modules/email/email.service.js';
 import {
   createPaymentService,
@@ -194,6 +195,7 @@ afterAll(async () => {
   await prisma.webhookEvent.deleteMany({
     where: { provider: 'RAZORPAY', eventId: { in: webhookEventIds } },
   });
+  await prisma.certificate.deleteMany({ where: { userId: { in: userIds } } });
   await fx.cleanup(userIds);
   await deleteTestUsers(prisma, Object.values(emails));
   await disconnectTestPrisma();
@@ -647,6 +649,15 @@ describe('POST /webhooks/razorpay', () => {
     expectStatus(await verify('erin', order, paid.payment, paid.signature), 200);
 
     // The first attempt is captured after all (e.g. a UPI payment that looked failed).
+    const emails = async () => {
+      const rows = await prisma.notification.groupBy({
+        by: ['template'],
+        where: { userId: users.erin! },
+        _count: { _all: true },
+      });
+      return Object.fromEntries(rows.map((r) => [r.template, r._count._all]));
+    };
+    const before = await emails();
     const late = gateway.simulatePayment(gatewayOrderIdOf(abandoned)).payment;
     expectStatus(await sendWebhook('payment.captured', { payment: late }), 200);
 
@@ -654,6 +665,12 @@ describe('POST /webhooks/razorpay', () => {
     expect(row.status).toBe('PAID');
     expect(row.payments.map((p) => p.status)).toEqual(['PAID']);
     expect(row.enrollments).toHaveLength(0);
+    // Not "the course is in your dashboard": the money is in, the access is not.
+    const after = await emails();
+    expect(after['payment.purchase-success'] ?? 0).toBe(before['payment.purchase-success'] ?? 0);
+    expect(after['payment.received-no-access'] ?? 0).toBe(
+      (before['payment.received-no-access'] ?? 0) + 1,
+    );
     const audit = await prisma.auditLog.findFirst({
       where: { action: 'payment.paid_without_enrollment', entityId: abandoned.orderId },
     });
@@ -794,7 +811,16 @@ describe('refunds', () => {
 
   it('refunds in full, finalises on the webhook and revokes the enrollment', async () => {
     gateway.refundMode = 'pending';
-    const { order, paymentRow } = await paidOrder('alice');
+    const { course, order, paymentRow } = await paidOrder('alice');
+    // The student had completed the course: its certificate goes with the enrollment.
+    const certificate = await prisma.certificate.create({
+      data: {
+        certificateNumber: newCertificateNumber(),
+        userId: users.alice!,
+        courseId: course.courseId,
+        activeKey: `${users.alice!}:${course.courseId}`,
+      },
+    });
     const res = await refund(paymentRow.id, { amountPaise: PRICE });
     const data = (expectStatus(res, 201).body as { data: CreateRefundResponse }).data;
     expect(data.refund).toMatchObject({ status: 'PENDING', revokeEnrollment: true });
@@ -815,6 +841,18 @@ describe('refunds', () => {
     expect(row.status).toBe('REFUNDED');
     expect(row.payments[0]).toMatchObject({ status: 'REFUNDED', amountRefundedPaise: PRICE });
     expect(row.enrollments.map((e) => e.status)).toEqual(['REVOKED']);
+    expect(
+      await prisma.certificate.findUniqueOrThrow({ where: { id: certificate.id } }),
+    ).toMatchObject({
+      activeKey: null,
+      revokedById: null,
+      revokedReason: 'Revoked with the enrollment: the course purchase was refunded',
+    });
+    expect(
+      await prisma.auditLog.findFirst({
+        where: { action: 'certificate.revoke', entityId: certificate.id },
+      }),
+    ).toMatchObject({ actorUserId: users.admin });
     const refundRow = await prisma.refund.findUniqueOrThrow({ where: { id: data.refund.id } });
     expect(refundRow.status).toBe('PROCESSED');
     expect(
@@ -1025,6 +1063,41 @@ describe('payment jobs', () => {
       200,
     );
     expect((await orderRow(paid.orderId)).status).toBe('PAID');
+  });
+
+  it('reconcile delivers a late capture on a failed order whose webhook was lost', async () => {
+    // First in reconcile's queue (oldest updatedAt), however many closed orders earlier runs
+    // left in lms_test.
+    const age = async (orderId: string, createdAt: Date) => {
+      const longAgo = new Date('2000-01-01T00:00:00Z');
+      await prisma.$executeRaw`
+        UPDATE orders SET createdAt = ${createdAt}, updatedAt = ${longAgo} WHERE id = ${orderId}`;
+    };
+    const failAttempt = async (orderId: string, gatewayOrderId: string) => {
+      const { payment } = gateway.simulatePayment(gatewayOrderId, { status: 'failed' });
+      expectStatus(await sendWebhook('payment.failed', { payment }), 200);
+      expect((await orderRow(orderId)).status).toBe('FAILED');
+      return payment;
+    };
+
+    const order = await placeOrder('dave', (await paidCourse()).courseId);
+    const payment = await failAttempt(order.orderId, gatewayOrderIdOf(order));
+    // The bank confirms later and Razorpay captures it; the webhook never arrives.
+    gateway.updatePayment(payment.id, { status: 'captured' });
+    await age(order.orderId, new Date(Date.now() - 20 * 60_000));
+
+    // The same on an order older than the 3-day window is left alone.
+    const old = await placeOrder('dave', (await paidCourse()).courseId);
+    const oldPayment = await failAttempt(old.orderId, gatewayOrderIdOf(old));
+    gateway.updatePayment(oldPayment.id, { status: 'captured' });
+    await age(old.orderId, new Date(Date.now() - 4 * 86_400_000));
+
+    await paymentService.reconcile();
+    const row = await orderRow(order.orderId);
+    expect(row.status).toBe('PAID');
+    expect(row.payments.map((p) => p.status)).toEqual(['PAID']);
+    expect(row.enrollments).toHaveLength(1);
+    expect((await orderRow(old.orderId)).status).toBe('FAILED');
   });
 
   it('reconcile finishes refunds that are still pending', async () => {

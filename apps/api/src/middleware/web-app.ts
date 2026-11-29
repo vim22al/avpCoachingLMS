@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
-import express, { Router } from 'express';
+import express, { Router, type RequestHandler } from 'express';
 import type { PageMeta, SeoService } from '../modules/seo/seo.service.js';
 
 // Serves the built React app for the same-origin deployment (docs/ARCHITECTURE.md §1, §10).
@@ -58,9 +58,11 @@ export function injectMeta(template: string, meta: PageMeta): string {
 export interface WebAppOptions {
   distDir: string;
   seo: SeoService;
+  /** Limits the server-rendered pages (not the static files), see pageLimiter. */
+  pageLimit: RequestHandler;
 }
 
-export function createWebAppRouter({ distDir, seo }: WebAppOptions): Router {
+export function createWebAppRouter({ distDir, seo, pageLimit }: WebAppOptions): Router {
   const root = resolve(distDir);
   const indexHtml = resolve(root, 'index.html');
   const router = Router();
@@ -88,8 +90,9 @@ export function createWebAppRouter({ distDir, seo }: WebAppOptions): Router {
 
   // Client-side routes fall back to index.html; missing files with an extension stay 404.
   // A plain middleware (not a `/{*path}` route) so a malformed %-escape is not decoded by the
-  // router (which would throw); seo.metaFor treats it as an unknown page.
-  router.use(async (req, res, next) => {
+  // router (which would throw); seo.metaFor treats it as an unknown page. Static files were
+  // answered above, so only page loads count against the limit.
+  router.use(pageLimit, async (req, res, next) => {
     if ((req.method !== 'GET' && req.method !== 'HEAD') || extname(req.path)) {
       next();
       return;
@@ -108,9 +111,9 @@ export function createWebAppRouter({ distDir, seo }: WebAppOptions): Router {
 }
 
 /** /sitemap.xml and /robots.txt at the site root (not under /api/v1). */
-export function createSeoFilesRouter(seo: SeoService): Router {
+export function createSeoFilesRouter(seo: SeoService, pageLimit: RequestHandler): Router {
   const router = Router();
-  router.get('/sitemap.xml', async (_req, res) => {
+  router.get('/sitemap.xml', pageLimit, async (_req, res) => {
     const xml = await seo.sitemapXml();
     res.setHeader('Cache-Control', PUBLIC_HTML_CACHE);
     res.type('application/xml').send(xml);

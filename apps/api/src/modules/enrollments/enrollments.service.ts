@@ -17,6 +17,7 @@ import { runTransaction } from '../../lib/transaction.js';
 import { AppError } from '../../utils/app-error.js';
 import { recordAudit, type Db } from '../audit/audit.service.js';
 import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
+import { revokeCertificateWithEnrollment } from '../certificates/certificate-revocation.js';
 import { isUniqueViolation, notFound, toIso, validationError } from '../courses/course-helpers.js';
 import { queueEnrollmentConfirmation } from '../notifications/notifications.service.js';
 import {
@@ -450,6 +451,15 @@ export function createEnrollmentService({ prisma, logger }: EnrollmentServiceDep
             previousStatus: current.status,
             reason: input.reason,
           },
+          meta,
+        });
+        // The course is no longer theirs, so its certificate stops verifying (2026-11-29).
+        await revokeCertificateWithEnrollment(tx, {
+          userId: current.userId,
+          courseId: current.courseId,
+          reason: `Revoked with the enrollment: ${input.reason}`,
+          actorUserId: auth.user.id,
+          now,
           meta,
         });
       });

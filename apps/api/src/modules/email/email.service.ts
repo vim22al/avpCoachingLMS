@@ -74,6 +74,12 @@ const STORED_PAYLOADS = {
     courseTitle: z.string(),
     retryUrl: z.string(),
   }),
+  'payment.received-no-access': z.object({
+    name: z.string(),
+    orderNumber: z.string(),
+    courseTitle: z.string(),
+    amount: z.string(),
+  }),
   'support.reply': z.object({
     name: z.string(),
     subject: z.string(),

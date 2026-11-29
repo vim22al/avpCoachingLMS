@@ -316,7 +316,7 @@ export function createCheckoutService({
         });
         const free = priced.price.totalPaise === 0;
         if (free) {
-          await fulfilOrder(
+          const { enrolled } = await fulfilOrder(
             tx,
             {
               id: order.id,
@@ -327,7 +327,7 @@ export function createCheckoutService({
             now,
             logger,
           );
-          if ((await tx.enrollment.count({ where: { orderId: order.id } })) === 0) {
+          if (!enrolled) {
             // Nothing was taken, so nothing needs to stand: undo the whole order.
             throw new AppError(409, 'ALREADY_ENROLLED', 'You are already enrolled in this course.');
           }

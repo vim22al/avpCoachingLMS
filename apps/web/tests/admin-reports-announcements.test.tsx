@@ -329,4 +329,46 @@ describe('admin announcements', () => {
       ).not.toBeInTheDocument(),
     );
   });
+
+  it('cannot be left or sent again while a slow send is still running', async () => {
+    let release: () => void = () => undefined;
+    const api = mockApi({
+      ...signedInAs(ADMIN),
+      'GET /admin/announcements': { body: paginated([], { pageSize: 20 }) },
+      'GET /admin/courses': { body: paginated([]) },
+      // One outbox row per recipient: the answer can take a while.
+      'POST /admin/announcements': () =>
+        new Promise((resolve) => {
+          release = () => resolve({ status: 201, body: { data: announcement() } });
+        }),
+    });
+    renderRoute('/admin/announcements');
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'New announcement' }, { timeout: 5000 }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'New announcement' });
+    await userEvent.type(within(dialog).getByLabelText(/^Subject/), 'Hi everyone');
+    await userEvent.type(within(dialog).getByLabelText(/^Message/), '<p>Live class on Friday.</p>');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Review and send' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Send this announcement?' });
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Send announcement' }));
+    await waitFor(() => expect(api.callsTo('POST', '/admin/announcements')).toHaveLength(1));
+
+    // Going back (to review and send it again) is not possible until the request settles.
+    const back = within(confirm).getByRole('button', { name: 'Back to editing' });
+    await waitFor(() => expect(back).toBeDisabled());
+    await userEvent.click(back);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('alertdialog', { name: 'Send this announcement?' })).toBe(confirm);
+    expect(screen.queryByRole('button', { name: 'Review and send' })).not.toBeInTheDocument();
+    const sendButton = within(confirm).getByRole('button', { name: 'Send announcement' });
+    expect(sendButton).toBeDisabled();
+    await userEvent.click(sendButton);
+
+    release();
+    expect(await screen.findByText('Announcement queued')).toBeInTheDocument();
+    expect(api.callsTo('POST', '/admin/announcements')).toHaveLength(1);
+  });
 });

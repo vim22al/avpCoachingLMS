@@ -122,6 +122,35 @@ describe('lesson player (mock provider)', () => {
     expect(progressBodies(api)[2]).toMatchObject({ playing: false });
   });
 
+  it('reports at once, then every 15 s, when reporting starts during playback', async () => {
+    // The enrollment (from the course) only arrives after the student pressed play.
+    let loadCourse: () => void = () => undefined;
+    const api = playerApi(mockPlayback, {
+      'GET /learn/courses/course-1': () =>
+        new Promise((resolve) => {
+          loadCourse = () => resolve({ body: { data: learnCourse() } });
+        }),
+    });
+    renderRoute(LESSON_PATH);
+
+    const play = await screen.findByRole('button', { name: 'Play' });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(play);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(progressBodies(api)).toHaveLength(0);
+
+    loadCourse();
+    await screen.findByRole('navigation', { name: 'Course content' });
+    await waitFor(() => expect(progressBodies(api)).toHaveLength(1));
+    const first = progressBodies(api)[0] as { positionSeconds: number; playing: boolean };
+    expect(first.playing).toBe(true);
+    expect(first.positionSeconds).toBeGreaterThanOrEqual(5);
+
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await waitFor(() => expect(progressBodies(api)).toHaveLength(2));
+    expect(progressBodies(api)[1]).toMatchObject({ playing: true });
+  });
+
   it('sends a beacon with the CSRF token when the page is hidden mid-play', async () => {
     const api = playerApi(mockPlayback);
     const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true);
@@ -303,6 +332,55 @@ describe('lesson player (Cloudflare Stream)', () => {
     expect(second.getAttribute('src')).toContain('startTime=80');
     expect(second.getAttribute('src')).toContain('autoplay=true');
     expect(api.callsTo('POST', '/learn/lessons/lesson-1/playback')).toHaveLength(2);
+  });
+
+  it('keeps the heartbeat going when the renewed player is already playing as it takes over', async () => {
+    const now = Date.now();
+    let issued = 0;
+    const api = playerApi(null, {
+      'POST /learn/lessons/lesson-1/playback': () => {
+        issued += 1;
+        return {
+          body: {
+            data: {
+              ...cloudflarePlayback,
+              iframeUrl: `https://customer-abc.cloudflarestream.com/token-${issued}/iframe`,
+              expiresAt: new Date(now + 90_000).toISOString(),
+            },
+          },
+        };
+      },
+    });
+    const stream = installStream();
+    vi.useFakeTimers({ shouldAdvanceTime: true, now });
+    renderRoute(LESSON_PATH);
+
+    await waitFor(() => expect(stream.Stream).toHaveBeenCalledTimes(1));
+    await screen.findByRole('navigation', { name: 'Course content' });
+    await act(() => Promise.resolve());
+    stream.player.currentTime = 80;
+    act(() => stream.handlers.play!());
+    await waitFor(() => expect(progressBodies(api)).toHaveLength(1));
+
+    // The renewed iframe autoplays: it is playing before its adapter reaches the page, so no
+    // play event is left for the progress reporter.
+    stream.player.addEventListener = (event, handler) => {
+      stream.handlers[event] = handler;
+      if (event === 'play') handler();
+    };
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    await waitFor(() => expect(stream.Stream).toHaveBeenCalledTimes(2));
+    // Reports after the old player's last one (playing: false) come from the new player.
+    const fromNewPlayer = () => {
+      const bodies = progressBodies(api) as { positionSeconds: number; playing: boolean }[];
+      const handover = bodies.findIndex((body) => !body.playing);
+      return handover === -1 ? [] : bodies.slice(handover + 1);
+    };
+    await waitFor(() => expect(fromNewPlayer()).toEqual([{ positionSeconds: 80, playing: true }]));
+
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await waitFor(() => expect(fromNewPlayer()).toHaveLength(2));
+    expect(fromNewPlayer()[1]).toEqual({ positionSeconds: 80, playing: true });
   });
 
   it('keeps playing on the current token when a renewal fails, and renews again later', async () => {

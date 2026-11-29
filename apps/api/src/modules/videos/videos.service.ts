@@ -70,7 +70,7 @@ export function stateChanges(
   asset: AssetForSync,
   state: ProviderVideoState | null,
   now: Date,
-): Prisma.VideoAssetUpdateInput {
+): Prisma.VideoAssetUpdateManyMutationInput {
   if (state === null) {
     if (asset.status === 'ERROR') return {};
     const expired = asset.status === 'PENDING_UPLOAD';
@@ -96,7 +96,7 @@ export function stateChanges(
   ) {
     return {};
   }
-  const data: Prisma.VideoAssetUpdateInput = {
+  const data: Prisma.VideoAssetUpdateManyMutationInput = {
     status: state.status,
     durationSeconds: state.durationSeconds,
     thumbnailUrl: state.thumbnailUrl,
@@ -121,7 +121,17 @@ export function createVideoService({ prisma, provider, logger, env }: VideoServi
     );
     const data = stateChanges(asset, state, new Date());
     if (Object.keys(data).length === 0) return;
-    await prisma.videoAsset.update({ where: { id: asset.id }, data });
+    // Only if the status is still the one this decision was based on: the status job and the
+    // webhook can sync the same video at once, and an older provider answer ("in progress")
+    // must not overwrite a newer READY.
+    const { count } = await prisma.videoAsset.updateMany({
+      where: { id: asset.id, status: asset.status },
+      data,
+    });
+    if (count === 0) {
+      logger.info({ videoAssetId: asset.id }, 'Video status changed meanwhile; left as is');
+      return;
+    }
     logger.info(
       { videoAssetId: asset.id, from: asset.status, to: data.status ?? asset.status },
       'Video status updated',
@@ -331,7 +341,9 @@ export function createVideoService({ prisma, provider, logger, env }: VideoServi
             metadata: { title: asset.title, provider: asset.provider },
             meta,
           });
-          // Last, so a provider failure rolls the delete back and the admin can retry.
+          // Last, so a provider failure rolls the delete back and the admin can retry. Should the
+          // commit fail after Cloudflare deleted it, the unused row stays; deleting it again
+          // works, because a video Cloudflare no longer has counts as deleted (HTTP 404).
           if (asset.provider === 'CLOUDFLARE_STREAM') {
             await viaProvider(logger, 'video.delete', () =>
               provider.deleteVideo(asset.providerVideoId),

@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import type { Writable } from 'node:stream';
 import {
   buildPaginationMeta,
@@ -23,7 +22,7 @@ import {
 } from '@avp/shared';
 import { Prisma, type PaymentStatus } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../lib/prisma.js';
-import { csvRow, type CsvValue } from '../../utils/csv.js';
+import { csvRow, writeChunk, type CsvValue } from '../../utils/csv.js';
 import { istBucketSql, reportPeriods } from '../../utils/report-buckets.js';
 import { resolveReportRange, type ReportRange } from '../../utils/report-range.js';
 import { recordAudit } from '../audit/audit.service.js';
@@ -638,7 +637,7 @@ export function createReportsService({ prisma }: { prisma: PrismaClient }) {
       });
       let chunk = BYTE_ORDER_MARK;
       for (const line of lines) chunk += csvRow(line);
-      if (!out.write(chunk)) await once(out, 'drain');
+      await writeChunk(out, chunk);
     },
   };
 }

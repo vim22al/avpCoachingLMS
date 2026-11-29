@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import type { Writable } from 'node:stream';
 import {
   buildPaginationMeta,
@@ -14,7 +13,7 @@ import {
 } from '@avp/shared';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../lib/prisma.js';
-import { csvRow, paiseToRupees } from '../../utils/csv.js';
+import { csvRow, paiseToRupees, writeChunk } from '../../utils/csv.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
 import { notFound, toIso } from '../courses/course-helpers.js';
@@ -321,11 +320,8 @@ export function createAdminOrdersService({ prisma }: { prisma: PrismaClient }) {
         metadata: { ...query },
         meta,
       });
-      const write = async (chunk: string) => {
-        if (!out.write(chunk)) await once(out, 'drain');
-      };
       // UTF-8 byte order mark so Excel reads ₹ and non-English names correctly.
-      await write(`${BYTE_ORDER_MARK}${csvRow(CSV_HEADER)}`);
+      if (!(await writeChunk(out, `${BYTE_ORDER_MARK}${csvRow(CSV_HEADER)}`))) return 0;
       const where = orderWhere(query);
       let cursor: string | undefined;
       let count = 0;
@@ -360,7 +356,8 @@ export function createAdminOrdersService({ prisma }: { prisma: PrismaClient }) {
             row.payments.map((payment) => payment.gatewayPaymentId).join(' '),
           ]);
         }
-        await write(chunk);
+        // Download cancelled: stop reading batches nobody receives.
+        if (!(await writeChunk(out, chunk))) break;
         count += rows.length;
         cursor = rows.at(-1)?.id;
         if (rows.length < CSV_BATCH) break;

@@ -1,8 +1,11 @@
+import express from 'express';
 import { pino } from 'pino';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { parseEnv } from '../src/config/env.js';
+import { errorHandler } from '../src/middleware/error-handler.js';
+import { AppError } from '../src/utils/app-error.js';
 import { MemoryEmailProvider } from '../src/providers/email/memory-email-provider.js';
 import { MockPaymentGateway } from '../src/providers/payment/mock-payment-gateway.js';
 import { LocalDiskStorage } from '../src/providers/storage/local-disk-storage.js';
@@ -42,6 +45,19 @@ describe('API error handling', () => {
 
     expect(res.status).toBe(413);
     expect(res.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+  });
+
+  it('drops a download header when the route fails, so the error is not saved as a file', async () => {
+    const app = express();
+    app.get('/report.csv', (_req, res) => {
+      res.setHeader('Content-Disposition', 'attachment; filename="report.csv"');
+      throw new AppError(400, 'VALIDATION_ERROR', 'The range is too long');
+    });
+    app.use(errorHandler);
+    const res = await request(app).get('/report.csv');
+    expect(res.status).toBe(400);
+    expect(res.headers['content-disposition']).toBeUndefined();
+    expect(res.body.error.message).toBe('The range is too long');
   });
 
   it('answers 4xx, not 500, to requests Express itself rejects', async () => {

@@ -1,6 +1,9 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
+import { createMemoryRouter, type RouteObject } from 'react-router';
+// From react-router/dom as in main.tsx, so navigations with `flushSync` (logging out) behave
+// as in the app.
+import { RouterProvider } from 'react-router/dom';
 import { ToastProvider } from '../../src/components/ui/Toast';
 import { createQueryClient } from '../../src/lib/query-client';
 import { routes as appRoutes } from '../../src/routes/routes';

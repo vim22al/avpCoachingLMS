@@ -1,8 +1,8 @@
-import { SITE_DEFAULTS } from '@avp/shared';
+import { SITE_DEFAULTS, type AdminPage } from '@avp/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { ADMIN, mockApi, signedInAs } from './helpers/api';
+import { ADMIN, apiErrorResponse, mockApi, signedInAs } from './helpers/api';
 import { adminPage, adminSite, adminTestimonial } from './helpers/admin';
 import { adminCourse, paginated } from './helpers/courses';
 import { renderRoute } from './helpers/render';
@@ -105,9 +105,9 @@ describe('admin website content', () => {
     const api = mockApi({
       ...signedInAs(ADMIN),
       'GET /admin/pages': { body: { data: [] } },
-      'PUT /admin/pages/privacy': (call) => ({
+      'POST /admin/pages': (call) => ({
         status: 201,
-        body: { data: adminPage({ slug: 'privacy', ...(call.body as object) }) },
+        body: { data: adminPage(call.body as Partial<AdminPage>) },
       }),
     });
     renderRoute('/admin/content/pages');
@@ -123,16 +123,132 @@ describe('admin website content', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create page' }));
 
     expect(await screen.findByText('Page created')).toBeInTheDocument();
-    expect(api.callsTo('PUT', '/admin/pages/privacy')[0]!.body).toEqual({
+    // The create-only call: never PUT, which would replace a page someone else just made.
+    expect(api.callsTo('POST', '/admin/pages')[0]!.body).toEqual({
+      slug: 'privacy',
       title: 'Privacy policy',
       bodyHtml: '<p>We keep little data.</p>',
       seoTitle: null,
       seoDescription: null,
       isPublished: true,
     });
+    expect(api.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
     // The new page opens in the editor (the address can no longer change).
     await waitFor(() => expect(screen.getByLabelText(/^Address/)).toBeDisabled());
     expect(screen.getByRole('heading', { level: 1, name: 'Privacy policy' })).toBeInTheDocument();
+  });
+
+  it('shows a taken address on the address field instead of replacing that page', async () => {
+    const api = mockApi({
+      ...signedInAs(ADMIN),
+      'POST /admin/pages': apiErrorResponse(
+        409,
+        'CONFLICT',
+        'A page with this address already exists.',
+        { details: [{ path: 'slug', message: 'A page with this address already exists' }] },
+      ),
+    });
+    renderRoute('/admin/content/pages/new?slug=about');
+
+    const slug = await screen.findByLabelText(/^Address/, {}, { timeout: 5000 });
+    await userEvent.type(screen.getByLabelText(/^Title/), 'About us');
+    await userEvent.click(screen.getByRole('button', { name: 'Create page' }));
+
+    expect(
+      await screen.findByText('A page with this address already exists. Choose another address.'),
+    ).toBeInTheDocument();
+    expect(slug).toHaveAttribute('aria-invalid', 'true');
+    // Only on the field, not repeated above the form.
+    expect(screen.queryByText('A page with this address already exists.')).not.toBeInTheDocument();
+    expect(api.callsTo('POST', '/admin/pages')).toHaveLength(1);
+    expect(api.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
+    expect(screen.queryByText('Page created')).not.toBeInTheDocument();
+  });
+
+  it('saves changes to an existing page with PUT', async () => {
+    const api = mockApi({
+      ...signedInAs(ADMIN),
+      'GET /admin/pages/about': { body: { data: adminPage() } },
+      'PUT /admin/pages/about': (call) => ({
+        body: { data: adminPage(call.body as Partial<AdminPage>) },
+      }),
+    });
+    renderRoute('/admin/content/pages/about');
+
+    const title = await screen.findByLabelText(/^Title/, {}, { timeout: 5000 });
+    expect(screen.getByLabelText(/^Address/)).toBeDisabled();
+    await userEvent.clear(title);
+    await userEvent.type(title, 'About the academy');
+    await userEvent.click(screen.getByRole('button', { name: 'Save page' }));
+
+    expect(await screen.findByText('Page saved')).toBeInTheDocument();
+    expect(api.callsTo('PUT', '/admin/pages/about')[0]!.body).toEqual({
+      title: 'About the academy',
+      bodyHtml: '<p>We teach.</p>',
+      seoTitle: null,
+      seoDescription: null,
+      isPublished: false,
+    });
+    expect(api.callsTo('POST', '/admin/pages')).toHaveLength(0);
+  });
+
+  describe('logging out from the page editor', () => {
+    function editorApi() {
+      let signedIn = true;
+      return mockApi({
+        'GET /auth/me': () => ({ body: { data: { user: signedIn ? ADMIN : null } } }),
+        'POST /auth/logout': () => {
+          signedIn = false;
+          return { status: 204 };
+        },
+        'GET /admin/pages/about': { body: { data: adminPage() } },
+      });
+    }
+
+    async function clickLogOut() {
+      await userEvent.click(screen.getByRole('button', { name: `${ADMIN.name} account menu` }));
+      await userEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    }
+
+    it('asks first with unsaved changes, and sends nothing unless the admin leaves', async () => {
+      const api = editorApi();
+      const { router } = renderRoute('/admin/content/pages/about');
+      await userEvent.type(
+        await screen.findByLabelText(/^Title/, {}, { timeout: 5000 }),
+        ' (draft)',
+      );
+
+      // Staying: still signed in, on the page, with the edits.
+      await clickLogOut();
+      let dialog = await screen.findByRole('alertdialog', { name: 'Leave without saving?' });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(api.callsTo('POST', '/auth/logout')).toHaveLength(0);
+      expect(router.state.location.pathname).toBe('/admin/content/pages/about');
+      expect(screen.getByLabelText(/^Title/)).toHaveValue('About us (draft)');
+
+      // Leaving: logged out and taken home, without being asked a second time.
+      await clickLogOut();
+      dialog = await screen.findByRole('alertdialog', { name: 'Leave without saving?' });
+      expect(api.callsTo('POST', '/auth/logout')).toHaveLength(0);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Leave without saving' }));
+      expect(await screen.findByText('You have logged out')).toBeInTheDocument();
+      expect(api.callsTo('POST', '/auth/logout')).toHaveLength(1);
+      expect(router.state.location.pathname).toBe('/');
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+
+    it('logs out at once when nothing is unsaved', async () => {
+      const api = editorApi();
+      const { router } = renderRoute('/admin/content/pages/about');
+      await screen.findByLabelText(/^Title/, {}, { timeout: 5000 });
+
+      await clickLogOut();
+      expect(await screen.findByText('You have logged out')).toBeInTheDocument();
+      expect(api.callsTo('POST', '/auth/logout')).toHaveLength(1);
+      expect(router.state.location.pathname).toBe('/');
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
   });
 
   it('reorders testimonials', async () => {

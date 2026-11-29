@@ -25,6 +25,18 @@ export function newIdempotencyKey(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * Answers after which no refund can come of the request's key, so trying again needs a new one
+ * (the server would answer "already requested" to the old key). 400: rejected before anything
+ * was stored. 409 ILLEGAL_STATE: the payment can't be refunded right now, or Razorpay refused
+ * the refund and it was recorded as failed. Not after 409 CONFLICT (a refund with this key
+ * exists), a network error, a timeout or a 5xx: the request may have gone through, and the
+ * same key keeps the retry from refunding twice.
+ */
+function settledAsNotRefunded(error: unknown): boolean {
+  return isApiError(error, 'VALIDATION_ERROR', 'ILLEGAL_STATE');
+}
+
 /** What the refund's answer means, for the admin. */
 function refundError(error: unknown): {
   variant: 'error' | 'warning';
@@ -54,12 +66,13 @@ function refundError(error: unknown): {
 /**
  * Refunds all or part of a captured payment. One idempotency key is made when the dialog
  * opens and reused for every submit, so a double click or a retry after a timeout can never
- * create a second refund.
+ * create a second refund. Only an answer that settles the attempt as not refunded (e.g. Razorpay
+ * refused it) brings a new key, so the admin can try again from the same dialog.
  */
 export function RefundDialog({ payment, onClose }: { payment: AdminPayment; onClose: () => void }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [idempotencyKey] = useState(newIdempotencyKey);
+  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
   const remainder = payment.refundablePaise;
   const [amount, setAmount] = useState(paiseToRupees(remainder));
   const [reason, setReason] = useState('');
@@ -79,6 +92,7 @@ export function RefundDialog({ payment, onClose }: { payment: AdminPayment; onCl
       await queryClient.invalidateQueries({ queryKey: adminOrderKeys.all });
     },
     onError: async (error) => {
+      if (settledAsNotRefunded(error)) setIdempotencyKey(newIdempotencyKey());
       // A 502 left a PENDING refund behind; show it.
       if (isApiError(error, 'PROVIDER_ERROR')) {
         await queryClient.invalidateQueries({ queryKey: adminOrderKeys.all });

@@ -18,6 +18,7 @@ import { recordAudit } from '../audit/audit.service.js';
 import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
 import { notFound } from '../courses/course-helpers.js';
 import type { EmailService } from '../email/email.service.js';
+import { lockTicket } from './support.service.js';
 
 // Support inbox, admin side (docs/API.md §8 /admin/support/tickets, PRD §4.13). Builds on the
 // student-side tickets (support.service.ts): an admin reply is a SupportTicketMessage with
@@ -142,6 +143,7 @@ export function createSupportAdminService({
       meta: RequestMeta,
     ): Promise<AdminTicketDetail> {
       const ticket = await runTransaction(prisma, async (tx) => {
+        await lockTicket(tx, id);
         const row = await tx.supportTicket.findUnique({
           where: { id },
           select: { id: true, status: true, subject: true, name: true, email: true, userId: true },
@@ -197,6 +199,7 @@ export function createSupportAdminService({
       meta: RequestMeta,
     ): Promise<AdminTicketDetail> {
       await runTransaction(prisma, async (tx) => {
+        await lockTicket(tx, id);
         const row = await tx.supportTicket.findUnique({
           where: { id },
           select: { status: true },

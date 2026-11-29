@@ -74,4 +74,50 @@ describe('DashboardLayout', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.getAllByRole('navigation', { name: 'Test area navigation' })).toHaveLength(1);
   });
+
+  it('keeps the focus inside the open mobile drawer, a modal dialog', async () => {
+    renderLayout();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const drawer = screen.getByRole('dialog', { name: 'Test area navigation' });
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    // Focus moves in, to the drawer's first link.
+    expect(within(drawer).getAllByRole('link')[0]).toHaveFocus();
+
+    // Tab and Shift+Tab wrap around inside it instead of reaching the page under the overlay.
+    await userEvent.tab({ shift: true });
+    expect(within(drawer).getByRole('link', { name: 'Reports' })).toHaveFocus();
+    for (let step = 0; step < 5; step += 1) {
+      await userEvent.tab();
+      expect(drawer).toContainElement(document.activeElement as HTMLElement);
+    }
+  });
+
+  it('gives the focus back to the menu button when the drawer closes', async () => {
+    renderLayout();
+    const menuButton = screen.getByRole('button', { name: 'Open navigation' });
+
+    await userEvent.click(menuButton);
+    expect(menuButton).not.toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(menuButton).toHaveFocus();
+
+    await userEvent.click(menuButton);
+    const drawer = screen.getByRole('dialog', { name: 'Test area navigation' });
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Close navigation' }));
+    expect(drawer).not.toBeInTheDocument();
+    expect(menuButton).toHaveFocus();
+
+    // Following one of its links closes it too.
+    await userEvent.click(menuButton);
+    await userEvent.click(
+      within(screen.getByRole('dialog', { name: 'Test area navigation' })).getByRole('link', {
+        name: 'Reports',
+      }),
+    );
+    expect(await screen.findByText('Reports content')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(menuButton).toHaveFocus();
+  });
 });

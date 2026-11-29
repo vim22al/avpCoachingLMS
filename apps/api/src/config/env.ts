@@ -310,6 +310,18 @@ const envSchema = z
     if (env.NODE_ENV === 'production' && !env.APP_URL.startsWith('https://')) {
       ctx.addIssue({ code: 'custom', path: ['APP_URL'], message: 'must use https in production' });
     }
+    // These origins may call the API with the session cookie and pass the CSRF origin check;
+    // over plain http anyone on the network could act as them.
+    if (
+      env.NODE_ENV === 'production' &&
+      env.CORS_ALLOWED_ORIGINS.some((origin) => !origin.startsWith('https://'))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CORS_ALLOWED_ORIGINS'],
+        message: 'must list https origins only in production',
+      });
+    }
     if (env.NODE_ENV === 'production') {
       if (env.TRUST_PROXY_HOPS === undefined) {
         ctx.addIssue({

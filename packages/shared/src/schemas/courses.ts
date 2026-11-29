@@ -7,6 +7,7 @@ import {
   VIDEO_PROVIDERS,
   VIDEO_STATUSES,
 } from '../constants/enums.js';
+import { MIN_GATEWAY_AMOUNT_PAISE } from '../constants/limits.js';
 import type { PaginationMeta } from './pagination.js';
 import { paginationQuerySchema } from './pagination.js';
 
@@ -98,11 +99,16 @@ export const courseFaqSchema = z
   .strict();
 export type CourseFaq = z.infer<typeof courseFaqSchema>;
 
+/** A price: 0 (free) or at least ₹1, the smallest amount the gateway can charge. */
 const paiseSchema = z
   .number('Enter an amount in paise')
   .int('Amounts are whole paise')
   .min(0, 'Amount cannot be negative')
-  .max(MAX_PRICE_PAISE, 'Amount is too large');
+  .max(MAX_PRICE_PAISE, 'Amount is too large')
+  .refine(
+    (paise) => paise === 0 || paise >= MIN_GATEWAY_AMOUNT_PAISE,
+    'Enter 0 for free, or at least ₹1',
+  );
 
 function uniqueIds(label: string, max: number) {
   return z

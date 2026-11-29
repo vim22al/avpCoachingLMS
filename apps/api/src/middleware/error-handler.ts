@@ -55,6 +55,9 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, next) 
     next(err);
     return;
   }
+  // A download route (CSV exports) may have set its attachment header before failing: the
+  // error is JSON for the page, not a file named "….csv".
+  res.removeHeader('Content-Disposition');
   const requestId = requestIdOf(req);
 
   if (err instanceof AppError) {

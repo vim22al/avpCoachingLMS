@@ -50,10 +50,15 @@ try {
 mkdirSync(dirname(logFile), { recursive: true });
 const log = createWriteStream(logFile, { flags: 'w' });
 const server = spawn('npx tsx src/server.ts', { shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
-for (const stream of [server.stdout, server.stderr]) {
+// Errors stay on stderr, so Playwright shows why the API did not start (env validation, a
+// database login) instead of only "webServer exited early".
+for (const [stream, out] of [
+  [server.stdout, process.stdout],
+  [server.stderr, process.stderr],
+] as const) {
   stream.on('data', (chunk: Buffer) => {
     log.write(chunk);
-    process.stdout.write(chunk);
+    out.write(chunk);
   });
 }
 server.on('exit', (code) => process.exit(code ?? 0));

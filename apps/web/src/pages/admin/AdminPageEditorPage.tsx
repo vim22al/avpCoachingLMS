@@ -23,6 +23,7 @@ import { Skeleton } from '../../components/ui/Skeleton';
 import { pagePath } from '../../config/navigation';
 import {
   adminContentKeys,
+  createPage,
   deletePage,
   fetchAdminPage,
   savePage,
@@ -33,7 +34,7 @@ import { useFocusFirstInvalid } from '../../hooks/useFocusFirstInvalid';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { ApiError, isApiError } from '../../lib/api-client';
+import { isApiError } from '../../lib/api-client';
 import {
   apiFieldErrors,
   errorMessage,
@@ -54,15 +55,7 @@ interface PageFormValues {
   isPublished: boolean;
 }
 
-async function pageExists(slug: string): Promise<boolean> {
-  try {
-    await fetchAdminPage(slug);
-    return true;
-  } catch (error) {
-    if (isApiError(error, 'NOT_FOUND')) return false;
-    throw error;
-  }
-}
+const SLUG_TAKEN = 'A page with this address already exists. Choose another address.';
 
 function toForm(page: AdminPage): PageFormValues {
   return {
@@ -110,14 +103,10 @@ function PageForm({ page, initialSlug }: { page: AdminPage | null; initialSlug: 
     setValues((current) => ({ ...current, [key]: value }));
 
   const save = useMutation({
-    mutationFn: async ({ slug, body }: { slug: string; body: Parameters<typeof savePage>[1] }) => {
-      // PUT creates or replaces, so make sure a new page doesn't overwrite an existing one.
-      if (creating && (await pageExists(slug))) {
-        const message = 'A page with this address already exists. Choose another address.';
-        throw new ApiError(400, 'VALIDATION_ERROR', message, [{ path: 'slug', message }]);
-      }
-      return savePage(slug, body);
-    },
+    // A new page goes to the create-only POST, which answers 409 when the address is taken
+    // (even by another admin a moment ago); PUT would silently replace that page.
+    mutationFn: ({ slug, body }: { slug: string; body: Parameters<typeof savePage>[1] }) =>
+      creating ? createPage({ slug, ...body }) : savePage(slug, body),
     onSuccess: async (updated) => {
       queryClient.setQueryData(adminContentKeys.page(updated.slug), updated);
       const next = toForm(updated);
@@ -148,7 +137,9 @@ function PageForm({ page, initialSlug }: { page: AdminPage | null; initialSlug: 
   });
 
   const errors: FieldErrors = { ...apiFieldErrors(save.error), ...clientErrors };
-  const formError = formLevelError(save.error, SHOWN_FIELDS);
+  const slugTaken = isApiError(save.error, 'CONFLICT');
+  if (slugTaken) errors.slug = SLUG_TAKEN;
+  const formError = slugTaken ? null : formLevelError(save.error, SHOWN_FIELDS);
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();

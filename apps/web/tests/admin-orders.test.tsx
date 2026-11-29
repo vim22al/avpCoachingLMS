@@ -221,6 +221,60 @@ describe('refund dialog', () => {
     expect(first!.body).toMatchObject({ amountPaise: 299900, enrollmentAction: 'REVOKE' });
   });
 
+  it('can try again after a refusal: a new key once nothing was refunded, else the same', async () => {
+    let attempt = 0;
+    const api = adminApi({
+      'POST /admin/payments/pay-1/refunds': () => {
+        attempt += 1;
+        switch (attempt) {
+          case 1:
+            // Razorpay refused: the refund under this key is recorded as failed.
+            return apiErrorResponse(
+              409,
+              'ILLEGAL_STATE',
+              'The payment gateway refused the refund. The payment is too old to refund.',
+            );
+          case 2:
+            // No answer: the refund may have gone through.
+            return Promise.reject(new TypeError('Failed to fetch'));
+          case 3:
+            return apiErrorResponse(400, 'VALIDATION_ERROR', 'Request validation failed', {
+              details: [{ path: 'amountPaise', message: 'At most ₹1,000 can be refunded.' }],
+            });
+          default:
+            return {
+              status: 201,
+              body: { data: { refund: adminRefund(), payment: adminPayment() } },
+            };
+        }
+      },
+    });
+    renderRoute('/admin/payments');
+    const dialog = await openRefund();
+
+    await userEvent.type(within(dialog).getByLabelText(/Reason/), 'Course not as described');
+    const submit = within(dialog).getByRole('button', { name: 'Refund ₹2,999' });
+    await userEvent.click(submit);
+    expect(await within(dialog).findByText('Refund not possible')).toBeInTheDocument();
+    await userEvent.click(submit);
+    expect(await within(dialog).findByText('Could not refund')).toBeInTheDocument();
+    await userEvent.click(submit);
+    expect(await within(dialog).findByText('At most ₹1,000 can be refunded.')).toBeInTheDocument();
+    await userEvent.click(submit);
+    expect(await screen.findByText('Refund processed')).toBeInTheDocument();
+
+    const keys = api
+      .callsTo('POST', '/admin/payments/pay-1/refunds')
+      .map((call) => (call.body as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toHaveLength(4);
+    // Refused, so nothing came of the first key: the retry must not be "already requested".
+    expect(keys[1]).not.toBe(keys[0]);
+    // The lost answer may hide a refund: the retry repeats the key so it can't refund twice.
+    expect(keys[2]).toBe(keys[1]);
+    // Rejected before anything was stored under the key.
+    expect(keys[3]).not.toBe(keys[2]);
+  });
+
   it('uses a new idempotency key each time the dialog opens', async () => {
     const api = adminApi({
       'POST /admin/payments/pay-1/refunds': apiErrorResponse(

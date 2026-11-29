@@ -4,6 +4,8 @@ import {
   DEVICE_LIMIT_SETTING_KEY,
 } from '../src/modules/auth/device.service.js';
 import {
+  API,
+  cookieLine,
   createTestUser,
   deleteTestUsers,
   emailFactory,
@@ -78,6 +80,29 @@ describe('device limit', () => {
 
     // Logging in again on an already signed-in device is always allowed.
     expect((await loginAgent(phone, email)).status).toBe(200);
+  });
+
+  it('keeps one live session per device, even when the device cookie is copied', async () => {
+    const { email, user } = await student('one-seat');
+    const first = newAgent(app);
+    const login = await loginAgent(first, email);
+    expect(login.status).toBe(200);
+    const deviceCookie = cookieLine(login, 'did');
+    expect(deviceCookie).toBeDefined();
+
+    // Another browser given the same device cookie (copied out of the first).
+    const copy = newAgent(app);
+    (copy as unknown as { jar: { setCookie(cookie: string): void } }).jar.setCookie(deviceCookie!);
+    expect((await loginAgent(copy, email)).status).toBe(200);
+
+    const sessions = await prisma.userSession.findMany({
+      where: { userId: user.id, revokedAt: null },
+    });
+    expect(sessions).toHaveLength(1);
+    expect(await prisma.userDevice.count({ where: { userId: user.id } })).toBe(1);
+    // The first browser has been signed out.
+    expect((await first.get(`${API}/auth/me`)).body.data.user).toBeNull();
+    expect((await copy.get(`${API}/auth/me`)).body.data.user).not.toBeNull();
   });
 
   it('frees a slot when a device signs out', async () => {

@@ -31,6 +31,9 @@ export default defineConfig({
       url: `http://localhost:${E2E_API_PORT}/api/v1/health/ready`,
       reuseExistingServer: false,
       timeout: 180_000,
+      // Shown in the test output, so a failed start says why (Playwright ignores stdout).
+      stdout: 'pipe',
+      stderr: 'pipe',
       env: {
         NODE_ENV: 'development',
         PORT: String(E2E_API_PORT),

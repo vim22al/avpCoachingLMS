@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { suspendUser } from '../src/modules/users/user-status.service.js';
 import {
@@ -29,6 +30,21 @@ describe('suspendUser', () => {
     const admin = await createTestUser(prisma, { email: adminEmail, role: 'ADMIN' });
     const first = await signedInAgent(app, email);
     await signedInAgent(app, email);
+    // One-time links sent before the suspension (one unused per kind, one already used).
+    const token = () => randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 30 * 60_000);
+    await prisma.passwordResetToken.create({
+      data: { userId: user.id, tokenHash: token(), expiresAt },
+    });
+    const used = await prisma.passwordResetToken.create({
+      data: { userId: user.id, tokenHash: token(), expiresAt, usedAt: new Date() },
+    });
+    await prisma.deviceResetToken.create({
+      data: { userId: user.id, tokenHash: token(), expiresAt },
+    });
+    await prisma.emailVerificationToken.create({
+      data: { userId: user.id, tokenHash: token(), expiresAt },
+    });
 
     const revoked = await suspendUser(prisma, {
       userId: user.id,
@@ -44,6 +60,15 @@ describe('suspendUser', () => {
     expect((await first.get(`${API}/me/sessions`)).body.error.code).toBe('SESSION_EXPIRED');
     expect((await first.get(`${API}/auth/me`)).body.data.user).toBeNull();
     expect((await loginAgent(newAgent(app), email)).body.error.code).toBe('ACCOUNT_SUSPENDED');
+    // Unused one-time links are gone; the used one stays as history.
+    expect(
+      await prisma.passwordResetToken.findMany({
+        where: { userId: user.id },
+        select: { id: true },
+      }),
+    ).toEqual([{ id: used.id }]);
+    expect(await prisma.deviceResetToken.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.emailVerificationToken.count({ where: { userId: user.id } })).toBe(0);
 
     const audit = await prisma.auditLog.findFirstOrThrow({
       where: { action: 'user.suspend', entityId: user.id },

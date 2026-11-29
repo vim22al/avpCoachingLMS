@@ -182,6 +182,26 @@ describe('support inbox', () => {
       'NOT_FOUND',
     );
   });
+
+  it('never reopens a ticket closed while the student was replying', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const res = await call(student, 'post', '/me/support-tickets', {
+        subject: `Race ${round} ${runId}`,
+        category: 'ACCESS',
+        message: 'First message.',
+      });
+      const id = (expectStatus(res, 201).body as { data: SupportTicketDetail }).data.id;
+      const [close, reply] = await Promise.all([
+        call(admin, 'patch', `/admin/support/tickets/${id}`, { status: 'CLOSED' }),
+        call(student, 'post', `/me/support-tickets/${id}/messages`, { body: 'Any news?' }),
+      ]);
+      expectStatus(close, 200);
+      // The reply either went first (then the close wins) or found the ticket closed.
+      expect([200, 409]).toContain(reply.status);
+      const row = await prisma.supportTicket.findUniqueOrThrow({ where: { id } });
+      expect(row.status).toBe('CLOSED');
+    }
+  });
 });
 
 describe('audit log viewer', () => {

@@ -15,6 +15,7 @@
     "dev:api": "npm run build:shared && npm run dev -w @avp/api",
     "dev:web": "npm run build:shared && npm run dev -w @avp/web",
     "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present",
+    "prelint": "npm run build:shared && npm run db:generate -w @avp/api",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

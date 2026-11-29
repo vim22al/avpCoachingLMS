@@ -226,10 +226,22 @@ Four parts: API security core, API business modules, web app, shared package / c
 
 - ☑ Certificates follow course access (owner decision 2026-11-29: revoke). A refund that removes access, or an admin's enrollment revoke, revokes the student's certificate for that course in the same transaction; getting access again and completing the course issues a new one. A certificate an admin revoked on purpose is still never re-issued. The refund and revoke dialogs say so.
 
+**Fixed in a third batch (2026-11-29, the smaller items):**
+
+- ☑ A course price is 0 (free) or at least ₹1 (request schema and publish rules); `MIN_GATEWAY_AMOUNT_PAISE` moved to `constants/limits.ts`.
+- ☑ CSV exports: an error answer drops the download header (JSON, not a "….csv" file); a cancelled download stops the export instead of waiting forever (`writeChunk`).
+- ☑ Races: support ticket status changes lock the ticket row (a close is not undone by a reply in flight); a video status sync writes only if the status is still the one it read (a slow "processing" no longer overwrites READY).
+- ☑ Suspension deletes the user's unused password-reset, device-reset and verification links; one live session per device (a copied `did` cookie gets no extra seat).
+- ☑ Outbox: a failed write after a successful send no longer re-queues the email (it is recorded on a second try).
+- ☑ Production accepts only https `CORS_ALLOWED_ORIGINS`; the 30-minute reconcile job also cancels stale unpaid orders, so coupon reservations come back within about half an hour.
+- ☑ Web: a refund refused by the gateway can be retried (new idempotency key after 400/409 ILLEGAL_STATE); creating a content page uses POST (409 on a taken address); the mobile drawer is a modal dialog with focus kept inside and Escape closing only the top dialog; logging out with unsaved changes asks first; the progress heartbeat starts for a video that is already playing.
+- ☑ Tooling: the E2E API server's errors reach the Playwright output; `npm run lint` builds `@avp/shared` and the Prisma client first (`prelint`); the local MySQL container runs with `init: true` (run `npm run db:up` once to recreate it).
+- ☑ Checked, no change: deleting a video calls Cloudflare inside the transaction on purpose (a failure rolls the delete back); if the commit fails afterwards, deleting again works because a video Cloudflare no longer has counts as deleted.
+
 **Still open from this review (roughly in order):**
 
 - ☐ Announcements have no idempotency key in the API: a send that a proxy times out but the API completes can be sent again by the admin.
-- ☐ Smaller: prices of 1–99 paise can be published but not bought; a CSV report error downloads as a .csv file; a refund refused by the gateway cannot be retried from the same dialog; creating a content page uses PUT (overwrites); support ticket status race; video READY→PROCESSING race; tokens of suspended users stay usable; `http://` CORS origins in production; outbox may resend after a failed bookkeeping write; aborted CSV export hangs; video delete calls Cloudflare inside the transaction; mobile drawer focus; logout skips the unsaved-changes prompt; progress heartbeat misses an already-playing video; E2E hides the API's startup errors; `npm run lint` needs a build first; `docker-compose.yml` without `init: true`.
+- ☐ Content pages: saving an editor left open after another admin deleted the page brings it back (PUT is an upsert; needs an update-only API call).
 - ☐ Dependencies: 22 minor/patch updates (e.g. `sanitize-html`, `nodemailer`, `express-rate-limit`, `react-router`, `vite`); `engines` allows Node 23/25 (pin `^22.13 || ^24`, match `@types/node`); `@types/nodemailer` 8 for `nodemailer` 10; `prisma` and `pino-pretty` are devDependencies.
 - ☐ Docs that contradict the code: ARCHITECTURE.md §8 (auth emails have no outbox fallback) and §7 (`YouTubeProvider`), DATABASE.md (search uses `LIKE`, not FULLTEXT; the seed), TESTING.md (truncate helper).
 

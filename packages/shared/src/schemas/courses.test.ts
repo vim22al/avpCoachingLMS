@@ -48,9 +48,27 @@ describe('course bodies', () => {
       updateCourseRequestSchema.safeParse({ pricePaise: 100, salePricePaise: 100 }).success,
     ).toBe(false);
     expect(
-      updateCourseRequestSchema.safeParse({ pricePaise: 100, salePricePaise: 99 }).success,
+      updateCourseRequestSchema.safeParse({ pricePaise: 200, salePricePaise: 199 }).success,
     ).toBe(true);
     expect(updateCourseRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('takes prices of 0 (free) or at least ₹1, which the gateway can charge', () => {
+    for (const ok of [0, 100, 49_900]) {
+      expect(updateCourseRequestSchema.safeParse({ pricePaise: ok }).success, `${ok}`).toBe(true);
+    }
+    for (const bad of [1, 50, 99]) {
+      expect(updateCourseRequestSchema.safeParse({ pricePaise: bad }).success, `${bad}`).toBe(
+        false,
+      );
+      expect(
+        updateCourseRequestSchema.safeParse({ pricePaise: 49_900, salePricePaise: bad }).success,
+      ).toBe(false);
+    }
+    // A sale price of 0 makes the course free during the sale.
+    expect(
+      updateCourseRequestSchema.safeParse({ pricePaise: 49_900, salePricePaise: 0 }).success,
+    ).toBe(true);
   });
 
   it('turns empty optional text into null', () => {

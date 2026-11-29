@@ -18,6 +18,14 @@ import { notFound } from '../courses/course-helpers.js';
 // so another student's ticket behaves exactly like an unknown id (404). Messages are plain
 // text and rendered escaped. The admin inbox arrives in Phase 9.
 
+/**
+ * Locks a ticket row until the transaction ends. Every status change (student reply, admin
+ * reply, admin status change) reads the status after this, so none writes back a stale one.
+ */
+export async function lockTicket(tx: Prisma.TransactionClient, id: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM support_tickets WHERE id = ${id} FOR UPDATE`;
+}
+
 const summarySelect = {
   id: true,
   subject: true,
@@ -127,6 +135,9 @@ export function createSupportService({ prisma }: { prisma: PrismaClient }) {
       input: SupportMessageRequest,
     ): Promise<SupportTicketDetail> {
       await runTransaction(prisma, async (tx) => {
+        // Locked: an admin closing the ticket at the same moment must not be overwritten with
+        // the status read here.
+        await lockTicket(tx, id);
         const ticket = await tx.supportTicket.findFirst({
           where: { id, userId: auth.user.id },
           select: { status: true },

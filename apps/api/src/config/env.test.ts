@@ -30,6 +30,28 @@ describe('parseEnv', () => {
     expect(env.CORS_ALLOWED_ORIGINS).toEqual(['https://a.example', 'https://b.example']);
   });
 
+  it('allows only https cross-origin callers in production', () => {
+    const production = { ...VALID, NODE_ENV: 'production', APP_URL: 'https://learn.example.com' };
+    const problems = (source: Record<string, string>) => {
+      try {
+        parseEnv(source);
+        return '';
+      } catch (err) {
+        return (err as EnvValidationError).problems.join('\n');
+      }
+    };
+    expect(
+      problems({ ...production, CORS_ALLOWED_ORIGINS: 'https://a.example, http://b.example' }),
+    ).toMatch(/CORS_ALLOWED_ORIGINS: must list https origins only in production/);
+    expect(problems({ ...production, CORS_ALLOWED_ORIGINS: 'https://a.example' })).not.toMatch(
+      /CORS_ALLOWED_ORIGINS/,
+    );
+    // Development keeps http origins (local tools).
+    expect(
+      parseEnv({ ...VALID, CORS_ALLOWED_ORIGINS: 'http://localhost:3001' }).CORS_ALLOWED_ORIGINS,
+    ).toEqual(['http://localhost:3001']);
+  });
+
   it('rejects origins with paths', () => {
     expect(() => parseEnv({ ...VALID, CORS_ALLOWED_ORIGINS: 'https://a.example/app' })).toThrow(
       EnvValidationError,

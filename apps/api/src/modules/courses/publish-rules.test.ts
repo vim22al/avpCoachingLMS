@@ -41,6 +41,10 @@ describe('publishIssues', () => {
   it('checks text, price and access rules', () => {
     expect(paths({ title: ' ', shortDescription: '' })).toEqual(['title', 'shortDescription']);
     expect(paths({ pricePaise: 100, salePricePaise: 100 })).toEqual(['salePricePaise']);
+    // Neither free nor chargeable (saved before the request schema refused it).
+    expect(paths({ pricePaise: 50 })).toEqual(['pricePaise']);
+    expect(paths({ pricePaise: 49_900, salePricePaise: 99 })).toEqual(['salePricePaise']);
+    expect(paths({ pricePaise: 49_900, salePricePaise: 0 })).toEqual([]);
     expect(paths({ accessPolicy: 'DAYS_AFTER_ENROLLMENT' })).toEqual(['accessDays']);
     expect(paths({ accessPolicy: 'FIXED_DATE', accessEndsAt: NOW })).toEqual(['accessEndsAt']);
     expect(

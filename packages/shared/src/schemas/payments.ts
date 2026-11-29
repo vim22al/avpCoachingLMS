@@ -11,9 +11,6 @@ import { idSchema } from './courses.js';
 export const REFUND_STATUSES = ['PENDING', 'PROCESSED', 'FAILED'] as const;
 export type RefundStatus = (typeof REFUND_STATUSES)[number];
 
-/** The smallest amount the gateway accepts for INR (Razorpay: 100 paise = ₹1). */
-export const MIN_GATEWAY_AMOUNT_PAISE = 100;
-
 /** An empty coupon field means "no coupon". */
 const optionalCouponCode = z
   .union([couponCodeSchema, z.literal('').transform(() => undefined)])

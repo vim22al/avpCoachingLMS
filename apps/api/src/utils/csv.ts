@@ -1,8 +1,29 @@
 // CSV for spreadsheet exports (docs/SECURITY.md: CSV injection). Every text cell is quoted, and a
 // cell that a spreadsheet would read as a formula (starts with = + - @, tab or carriage return)
 // gets a leading apostrophe so it is shown as text instead of being evaluated.
+import { once } from 'node:events';
+import type { Writable } from 'node:stream';
 
 const FORMULA_START = /^[=+\-@\t\r]/;
+
+/**
+ * Writes one chunk of a streamed export and waits while the client's buffer is full. Returns
+ * false once the client has gone away (download cancelled): waiting for `drain` alone would then
+ * hold the request forever.
+ */
+export async function writeChunk(out: Writable, chunk: string): Promise<boolean> {
+  if (out.destroyed || out.writableEnded) return false;
+  if (out.write(chunk)) return true;
+  const stop = new AbortController();
+  try {
+    return await Promise.race([
+      once(out, 'drain', { signal: stop.signal }).then(() => true),
+      once(out, 'close', { signal: stop.signal }).then(() => false),
+    ]);
+  } finally {
+    stop.abort();
+  }
+}
 
 export type CsvValue = string | number | null | undefined;
 

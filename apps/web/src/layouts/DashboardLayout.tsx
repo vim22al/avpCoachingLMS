@@ -1,9 +1,10 @@
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { Logo } from '../components/layout/Logo';
 import { SkipLink } from '../components/layout/SkipLink';
 import type { NavItem } from '../config/navigation';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
 
 interface DashboardLayoutProps {
@@ -110,15 +111,14 @@ export function DashboardLayout({
   const [drawerOpenOn, setDrawerOpenOn] = useState<string | null>(null);
   const mobileOpen = drawerOpenOn === pathname;
   const setMobileOpen = (open: boolean) => setDrawerOpenOn(open ? pathname : null);
-
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawerOpenOn(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileOpen]);
+  // The open drawer is modal: focus moves in and stays there until it closes (Escape, the close
+  // button, the backdrop or a link), then returns to the menu button.
+  const drawerRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  useFocusTrap(drawerRef, mobileOpen, {
+    onEscape: () => setDrawerOpenOn(null),
+    returnFocus: menuButtonRef,
+  });
 
   const toggleCollapsed = () => {
     setCollapsed((value) => {
@@ -180,12 +180,18 @@ export function DashboardLayout({
         <div className="fixed inset-0 z-40 lg:hidden">
           <button
             type="button"
-            aria-label="Close navigation"
-            className="absolute inset-0 bg-ink/40"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="absolute inset-0 cursor-default bg-ink/40"
             onClick={() => setMobileOpen(false)}
           />
           <aside
+            ref={drawerRef}
             id="dashboard-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${areaLabel} navigation`}
+            tabIndex={-1}
             className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-surface shadow-xl"
           >
             <div className="flex h-16 items-center justify-between border-b border-border px-4">
@@ -214,6 +220,7 @@ export function DashboardLayout({
       >
         <header className="sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur sm:px-6 print:hidden">
           <button
+            ref={menuButtonRef}
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-expanded={mobileOpen}

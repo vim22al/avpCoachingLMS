@@ -195,6 +195,31 @@ describe('uploads and status', () => {
     expect((expectStatus(res, 200).body as { data: AdminVideo }).data.status).toBe('READY');
   });
 
+  it('keeps READY when a slower sync of the same video answers "processing"', async () => {
+    const upload = await addUpload();
+    const providerId = await providerIdOf(upload.video.id);
+    video.setState(providerId, { status: 'PROCESSING', durationSeconds: null });
+    expectStatus(await call(admin, 'post', `/admin/videos/${upload.video.id}/refresh`), 200);
+
+    // While this sync waits for Cloudflare, the webhook stores READY; the answer this sync then
+    // gets is the older "still processing".
+    const getVideoState = video.getVideoState.bind(video);
+    video.getVideoState = async (id) => {
+      const stale = await getVideoState(id);
+      await prisma.videoAsset.update({
+        where: { id: upload.video.id },
+        data: { status: 'READY', readyAt: new Date(), durationSeconds: 754 },
+      });
+      return stale;
+    };
+    try {
+      const res = await call(admin, 'post', `/admin/videos/${upload.video.id}/refresh`);
+      expect((expectStatus(res, 200).body as { data: AdminVideo }).data.status).toBe('READY');
+    } finally {
+      video.getVideoState = getVideoState;
+    }
+  });
+
   it('marks an upload whose link expired without a file as failed', async () => {
     const upload = await addUpload();
     const providerId = await providerIdOf(upload.video.id);

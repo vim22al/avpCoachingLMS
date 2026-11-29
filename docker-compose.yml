@@ -5,6 +5,8 @@ services:
     image: mysql:8.4
     container_name: avp-lms-mysql
     restart: unless-stopped
+    # An init process reaps zombies, so `docker restart` / stop do not fail on a stuck child.
+    init: true
     environment:
       MYSQL_ROOT_PASSWORD: root_dev_only
       MYSQL_DATABASE: lms_dev

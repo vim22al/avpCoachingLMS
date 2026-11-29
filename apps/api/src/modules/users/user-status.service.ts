@@ -32,6 +32,12 @@ export async function suspendUser(prisma: PrismaClient, input: SuspendUserInput)
       await tx.user.update({ where: { id: user.id }, data: { status: 'SUSPENDED' } });
     }
     const revokedSessions = await revokeUserSessions(tx, user.id, 'SUSPENDED');
+    // Pending one-time links (password reset, device reset, email verification) die with the
+    // sessions: nothing sent before the suspension stays usable.
+    const unused = { userId: user.id, usedAt: null };
+    await tx.passwordResetToken.deleteMany({ where: unused });
+    await tx.deviceResetToken.deleteMany({ where: unused });
+    await tx.emailVerificationToken.deleteMany({ where: unused });
     await recordAudit(tx, {
       actorUserId: input.actorUserId,
       action: 'user.suspend',

@@ -181,7 +181,7 @@ Shared hosting may not allow long-running background processes, so all backgroun
 | `expire-enrollments` | hourly        | Flip ACTIVE → EXPIRED where `expiresAt < now` (access check already enforces this)   |
 | `expiry-reminders`   | daily         | 7-day / 1-day reminder emails                                                        |
 | `video-status-sync`  | every 10 min  | Poll PROCESSING Cloudflare assets (webhook fallback)                                 |
-| `reconcile-payments` | every 30 min  | Fetch Razorpay state for PENDING orders > 15 min old                                 |
+| `reconcile-payments` | every 30 min  | Fetch Razorpay state for PENDING orders > 15 min old; cancel stale unpaid orders     |
 | `cleanup`            | daily         | Delete expired sessions/tokens, stale PENDING orders → CANCELLED (kept, not deleted) |
 
 Auth emails (verify/reset) are sent synchronously in-request with outbox fallback, so they work even if cron is delayed.

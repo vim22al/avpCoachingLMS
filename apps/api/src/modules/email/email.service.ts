@@ -191,19 +191,13 @@ export function createEmailService({
     rendered: ReturnType<typeof renderEmail>,
     now: () => Date,
   ): Promise<boolean> {
+    let providerMessageId: string | null;
     try {
-      const result = await provider.send({ to, from: env.EMAIL_FROM_ADDRESS, ...rendered });
-      await prisma.notification.update({
-        where: { id: notificationId },
-        data: {
-          status: 'SENT',
-          attempts,
-          sentAt: now(),
-          providerMessageId: result.providerMessageId,
-          lastError: null,
-        },
-      });
-      return true;
+      ({ providerMessageId } = await provider.send({
+        to,
+        from: env.EMAIL_FROM_ADDRESS,
+        ...rendered,
+      }));
     } catch (err) {
       const retry = !SECRET_TEMPLATES.has(template) && attempts < MAX_ATTEMPTS;
       logger.error({ err, notificationId, template, retry }, 'Email delivery failed');
@@ -222,6 +216,23 @@ export function createEmailService({
         );
       return false;
     }
+    // Sent. Recording it is kept apart from the send: a failed write must not put the email
+    // back in the queue, which would send it again. It is tried once more; should that fail
+    // too, the row stays SENDING and the log says so.
+    const record = () =>
+      prisma.notification.update({
+        where: { id: notificationId },
+        data: { status: 'SENT', attempts, sentAt: now(), providerMessageId, lastError: null },
+      });
+    try {
+      await record();
+    } catch (err) {
+      logger.error({ err, notificationId }, 'Email sent, but recording it failed; trying again');
+      await record().catch((retryErr: unknown) =>
+        logger.error({ err: retryErr, notificationId }, 'Email sent; could not record it'),
+      );
+    }
+    return true;
   }
 
   /** Builds the template data for a queued row, or explains why it must not be sent. */

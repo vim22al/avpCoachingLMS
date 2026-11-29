@@ -1,5 +1,5 @@
 import { pino } from 'pino';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderEmail } from '../src/modules/email/email-templates.js';
 import { createEmailService } from '../src/modules/email/email.service.js';
 import { ConsoleEmailProvider } from '../src/providers/email/console-email-provider.js';
@@ -114,6 +114,35 @@ describe('email service', () => {
     expect(provider.to(recipient.email)).toHaveLength(1);
     const sent = await prisma.notification.findUniqueOrThrow({ where: { id: queued.id } });
     expect(sent).toMatchObject({ status: 'SENT', attempts: 2 });
+  });
+
+  it('does not queue a sent email again when recording the send fails once', async () => {
+    const recipient = await user('record');
+    const update = prisma.notification.update.bind(prisma.notification);
+    let failNext = true;
+    const spy = vi.spyOn(prisma.notification, 'update').mockImplementation(((args) => {
+      if (failNext && args.data.status === 'SENT') {
+        failNext = false;
+        return Promise.reject(new Error('connection lost'));
+      }
+      return update(args);
+    }) as typeof prisma.notification.update);
+    try {
+      const ok = await service.send({
+        template: 'auth.password-changed',
+        to: recipient.email,
+        userId: recipient.id,
+        data: { name: recipient.name },
+      });
+      expect(ok).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    const row = await prisma.notification.findFirstOrThrow({ where: { userId: recipient.id } });
+    expect(row.status).toBe('SENT');
+    // Nothing is left for the outbox to send a second time.
+    await service.sendQueued();
+    expect(provider.to(recipient.email)).toHaveLength(1);
   });
 });
 

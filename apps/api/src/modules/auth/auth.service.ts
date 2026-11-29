@@ -228,6 +228,12 @@ export function createAuthService({ prisma, emailService, logger, env }: AuthSer
               data: { userId: user.id, keyHash, label, firstSeenAt: now, lastSeenAt: now },
               select: { id: true },
             });
+        // One live session per device: the device cookie copied into other browsers does not
+        // give them a seat each (docs/SECURITY.md §3). The new session replaces any other.
+        await tx.userSession.updateMany({
+          where: { deviceId: device.id, revokedAt: null },
+          data: { revokedAt: now, revokedReason: 'LOGIN_REPLACED' },
+        });
         const created = await createSession(tx, {
           userId: user.id,
           role: user.role,

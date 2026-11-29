@@ -1,9 +1,14 @@
 import { useNavigate } from 'react-router';
 import { useToast } from '../../hooks/useToast';
+import { leaveAfterConfirming } from '../../hooks/useUnsavedChangesGuard';
 import { errorMessage } from '../../lib/form-errors';
 import { useLogout } from './hooks';
 
-/** Logs out, then goes to the home page with a confirmation toast. */
+/**
+ * Logs out, then goes to the home page with a confirmation toast. Unsaved changes on the page
+ * are confirmed first, before anything is sent: once the session has ended, the signed-out
+ * screens replace the page whatever the answer.
+ */
 export function useLogoutAction() {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -20,10 +25,9 @@ export function useLogoutAction() {
   });
 
   const run = () => {
-    logout.mutate(undefined, {
-      onError: (error) =>
-        toast({ variant: 'error', title: 'Could not log out', description: errorMessage(error) }),
-    });
+    void leaveAfterConfirming(() => logout.mutateAsync()).catch((error: unknown) =>
+      toast({ variant: 'error', title: 'Could not log out', description: errorMessage(error) }),
+    );
   };
 
   return { logout: run, isPending: logout.isPending };

@@ -5,6 +5,7 @@ import type {
   AdminSite,
   AdminTestimonial,
   AdminTestimonialListResponse,
+  CreatePageRequest,
   CreateTestimonialRequest,
   SiteMedia,
   UpdateSiteRequest,
@@ -53,6 +54,11 @@ export function fetchAdminPages(): Promise<AdminPageListItem[]> {
 
 export function fetchAdminPage(slug: string): Promise<AdminPage> {
   return apiData<AdminPage>(`/admin/pages/${id(slug)}`);
+}
+
+/** Creates a new page only: 409 CONFLICT when the address is taken. */
+export function createPage(input: CreatePageRequest): Promise<AdminPage> {
+  return apiData<AdminPage>('/admin/pages', { method: 'POST', json: input });
 }
 
 /** Creates the page or replaces it. */

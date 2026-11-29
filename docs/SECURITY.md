@@ -28,6 +28,7 @@ Status: Draft v0.1 · Baseline: OWASP ASVS L2 / OWASP Top 10 (2021+)
 
 - On login: read/issue `did` cookie (32 random bytes, HttpOnly, Secure, SameSite=Lax, 1 year). Match `UserDevice.keyHash` for this user.
 - Count the user's devices with ≥1 live session. If the device is new and count ≥ limit → `403 DEVICE_LIMIT_REACHED` (device labels only, no IPs of other devices). Applies to every role (admins too). The count and the new device/session are written in one transaction that first locks the user row, so concurrent logins cannot overshoot the limit.
+- One live session per device: a login revokes the device's other sessions, so a `did` cookie copied into other browsers does not give each of them a seat.
 - Recovery: revoke from another session; emailed one-time "sign out everywhere" link (rate-limited); admin revoke.
 - Limitations (documented to owner): clearing cookies creates a "new device"; a determined user can share an account sequentially. This is a deterrent, not DRM. No fingerprinting.
 
@@ -35,7 +36,7 @@ Status: Draft v0.1 · Baseline: OWASP ASVS L2 / OWASP Top 10 (2021+)
 
 - Cookies: `sid`, `did` — `HttpOnly`, `Secure` (prod), `SameSite=Lax`, `Path=/`, `Domain` only if API is on a subdomain (`COOKIE_DOMAIN`). `__Host-` prefix used when same-origin (no Domain attribute).
 - CSRF: synchronizer token tied to session (`X-CSRF-Token` header), constant-time comparison; plus Origin/Referer allow-list check on unsafe methods.
-- CORS: disabled in same-origin deployment; otherwise exact-match allow-list from `CORS_ALLOWED_ORIGINS`, `credentials: true`, no wildcard.
+- CORS: disabled in same-origin deployment; otherwise exact-match allow-list from `CORS_ALLOWED_ORIGINS`, `credentials: true`, no wildcard; production accepts only https origins there.
 
 ## 5. Authorization
 

@@ -1,5 +1,26 @@
+import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { csvCell, csvRow, paiseToRupees } from './csv.js';
+import { csvCell, csvRow, paiseToRupees, writeChunk } from './csv.js';
+
+/** A stream whose buffer is always full until it drains or closes, like a slow client. */
+function fullStream() {
+  return new Writable({ highWaterMark: 1, write: (_chunk, _enc, done) => setTimeout(done, 5) });
+}
+
+describe('writeChunk', () => {
+  it('waits for the client to drain', async () => {
+    const out = fullStream();
+    expect(await writeChunk(out, 'a long enough chunk')).toBe(true);
+  });
+
+  it('stops waiting, and says so, when the client goes away', async () => {
+    const out = new Writable({ highWaterMark: 1, write: () => undefined }); // never drains
+    const result = writeChunk(out, 'a long enough chunk');
+    out.destroy();
+    expect(await result).toBe(false);
+    expect(await writeChunk(out, 'more')).toBe(false);
+  });
+});
 
 describe('csvCell', () => {
   it.each([

@@ -1,4 +1,9 @@
-import type { AccessPolicy, ApiErrorDetail, VideoProvider } from '@avp/shared';
+import {
+  MIN_GATEWAY_AMOUNT_PAISE,
+  type AccessPolicy,
+  type ApiErrorDetail,
+  type VideoProvider,
+} from '@avp/shared';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { AppError } from '../../utils/app-error.js';
 import type { Db } from '../audit/audit.service.js';
@@ -55,6 +60,15 @@ export function publishIssues(
   }
   if (course.pricePaise < 0) {
     issues.push({ path: 'pricePaise', message: 'Price cannot be negative' });
+  }
+  // Under ₹1 the gateway cannot charge it, and above 0 it is not free either (prices saved
+  // before the request schema checked this).
+  const unpayable = (paise: number) => paise > 0 && paise < MIN_GATEWAY_AMOUNT_PAISE;
+  if (unpayable(course.pricePaise)) {
+    issues.push({ path: 'pricePaise', message: 'Enter 0 for free, or at least ₹1' });
+  }
+  if (course.salePricePaise !== null && unpayable(course.salePricePaise)) {
+    issues.push({ path: 'salePricePaise', message: 'Enter 0 for free, or at least ₹1' });
   }
   if (course.salePricePaise !== null && course.salePricePaise >= course.pricePaise) {
     issues.push({ path: 'salePricePaise', message: 'Sale price must be lower than the price' });

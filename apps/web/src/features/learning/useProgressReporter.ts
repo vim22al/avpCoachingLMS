@@ -16,10 +16,10 @@ interface ProgressReporterOptions {
 }
 
 /**
- * Reports the player's position (docs/PRD.md §4.8): once when playback starts, every 15 s
- * while playing, on pause/end, when the lesson changes, and with `navigator.sendBeacon` when
- * the page is hidden or unloaded. The server decides what counts as watched; the client only
- * says where the player is.
+ * Reports the player's position (docs/PRD.md §4.8): once when playback starts (or when reporting
+ * starts while it already plays), every 15 s while playing, on pause/end, when the lesson
+ * changes, and with `navigator.sendBeacon` when the page is hidden or unloaded. The server
+ * decides what counts as watched; the client only says where the player is.
  */
 export function useProgressReporter({
   lessonId,
@@ -89,11 +89,15 @@ export function useProgressReporter({
       send(playing, true);
     };
 
+    const startReporting = () => {
+      send(true);
+      stopTimer();
+      timer = setInterval(() => send(true), HEARTBEAT_INTERVAL_MS);
+    };
+
     const offPlayPause = adapter.onPlayPause((playing) => {
       if (playing) {
-        send(true);
-        stopTimer();
-        timer = setInterval(() => send(true), HEARTBEAT_INTERVAL_MS);
+        startReporting();
       } else {
         stopTimer();
         send(false);
@@ -102,6 +106,9 @@ export function useProgressReporter({
     const offTime = adapter.onTimeUpdate(() => {
       if (adapter.isPlaying()) dirty = true;
     });
+    // Reporting switched on, or a new player took over (e.g. reloaded with a renewed token and
+    // autoplaying), while the video was already playing: no play event is coming for it.
+    if (adapter.isPlaying()) startReporting();
 
     const onVisibilityChange = () => {
       // The video may keep playing in a background tab, so say so.

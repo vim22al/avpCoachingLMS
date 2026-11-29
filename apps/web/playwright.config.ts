@@ -35,7 +35,8 @@ export default defineConfig({
         NODE_ENV: 'development',
         PORT: String(E2E_API_PORT),
         APP_URL: `http://localhost:${E2E_WEB_PORT}`,
-        DATABASE_URL: 'mysql://lms:lms_dev_only@localhost:3306/lms_e2e',
+        // IPv4: Docker's MySQL is not on ::1, where localhost may reach another MySQL (XAMPP).
+        DATABASE_URL: 'mysql://lms:lms_dev_only@127.0.0.1:3306/lms_e2e',
         EMAIL_PROVIDER: 'console',
         VIDEO_PROVIDER: 'mock',
         PAYMENT_GATEWAY: 'mock',

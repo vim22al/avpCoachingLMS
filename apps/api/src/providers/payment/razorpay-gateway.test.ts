@@ -101,11 +101,21 @@ describe('RazorpayGateway requests', () => {
       amountPaise: 49_900,
       currency: 'INR',
       status: 'captured',
+      captured: true,
       amountRefundedPaise: 0,
       method: 'upi',
       errorCode: null,
       errorDescription: null,
     });
+  });
+
+  it("reads Razorpay's captured flag on refunded payments", async () => {
+    for (const captured of [true, false]) {
+      const entity = { ...PAYMENT, status: 'refunded', amount_refunded: 49_900, captured };
+      const { fn } = fakeFetch(() => json(200, entity));
+      const payment = await new RazorpayGateway(CONFIG, fn).fetchPayment(PAYMENT.id);
+      expect(payment).toMatchObject({ status: 'refunded', captured });
+    }
   });
 
   it('treats an unknown payment id as missing', async () => {

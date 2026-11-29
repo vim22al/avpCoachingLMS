@@ -21,7 +21,11 @@ import { AppError } from '../../utils/app-error.js';
 import { recordAudit, type Db } from '../audit/audit.service.js';
 import type { AuthContext, RequestMeta } from '../auth/auth-context.js';
 import { notFound, toIso } from '../courses/course-helpers.js';
-import { effectivePricePaise, selfEnrollmentBlock } from '../enrollments/enrollment-rules.js';
+import {
+  accessWindowProblem,
+  effectivePricePaise,
+  selfEnrollmentBlock,
+} from '../enrollments/enrollment-rules.js';
 import { enrollmentBlockError, latestEnrollment } from '../enrollments/enrollments.service.js';
 import { evaluateCoupon, releaseRedemption, type CouponEvaluation } from './coupons.service.js';
 import { priceOrder, type OrderPrice } from './payment-rules.js';
@@ -146,12 +150,19 @@ export function createCheckoutService({
         pricePaise: true,
         salePricePaise: true,
         allowRepurchase: true,
+        accessPolicy: true,
+        accessDays: true,
+        accessEndsAt: true,
       },
     });
     // PUBLIC and UNLISTED courses can be bought; drafts and archived courses cannot.
     if (course?.status !== 'PUBLISHED') throw notFound('Course');
     const block = selfEnrollmentBlock(await latestEnrollment(db, userId, courseId), course, now);
     if (block) throw enrollmentBlockError(block);
+    // A FIXED_DATE course stays published after its end date; selling it would take money for
+    // an enrollment that is then refused.
+    const windowProblem = accessWindowProblem(course, now);
+    if (windowProblem) throw new AppError(409, 'ILLEGAL_STATE', windowProblem);
     const subtotal = effectivePricePaise(course);
     if (subtotal === 0) {
       throw new AppError(409, 'ILLEGAL_STATE', 'This course is free. Enroll for free instead.');

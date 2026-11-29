@@ -163,12 +163,17 @@ export class MockPaymentGateway implements PaymentGateway {
       amountPaise: order?.amountPaise ?? 0,
       currency: order?.currency ?? 'INR',
       status: 'captured',
+      captured: false,
       amountRefundedPaise: 0,
       method: 'upi',
       errorCode: null,
       errorDescription: null,
       ...overrides,
     };
+    // A refunded payment counts as captured first unless the test says otherwise.
+    if (overrides.captured === undefined) {
+      payment.captured = payment.status === 'captured' || payment.status === 'refunded';
+    }
     if (payment.status === 'failed') {
       payment.errorCode ??= 'BAD_REQUEST_ERROR';
       payment.errorDescription ??= 'Payment failed (mock)';
@@ -182,11 +187,16 @@ export class MockPaymentGateway implements PaymentGateway {
     };
   }
 
-  /** Changes what the gateway reports for a payment (e.g. authorized → captured). */
+  /**
+   * Changes what the gateway reports for a payment (e.g. authorized → captured). Like Razorpay,
+   * capturing sets `captured` for good, so authorized → refunded models an authorization the
+   * gateway released without capture.
+   */
   updatePayment(gatewayPaymentId: string, changes: Partial<GatewayPayment>): GatewayPayment {
     const payment = this.payments.get(gatewayPaymentId);
     if (!payment) throw new Error(`Unknown mock payment ${gatewayPaymentId}`);
     Object.assign(payment, changes);
+    if (payment.status === 'captured') payment.captured = true;
     return { ...payment };
   }
 
@@ -232,7 +242,7 @@ export function toPaymentEntity(payment: GatewayPayment): object {
     order_id: payment.orderId,
     method: payment.method,
     amount_refunded: payment.amountRefundedPaise,
-    captured: payment.status === 'captured' || payment.status === 'refunded',
+    captured: payment.captured,
     error_code: payment.errorCode,
     error_description: payment.errorDescription,
   };

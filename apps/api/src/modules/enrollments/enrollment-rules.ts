@@ -40,6 +40,25 @@ export function computeExpiresAt(course: CourseAccessPolicy, enrolledAt: Date): 
   }
 }
 
+/**
+ * Why enrolling at `now` would give no access, or null: a FIXED_DATE course whose end date has
+ * passed (publishing checks the date only once), or an incomplete policy. Checkout refuses such
+ * a course before any money is taken, since the enrollment would be refused after capture.
+ */
+export function accessWindowProblem(course: CourseAccessPolicy, now: Date): string | null {
+  let expiresAt: Date | null;
+  try {
+    expiresAt = computeExpiresAt(course, now);
+  } catch (err) {
+    if (err instanceof AccessPolicyError) return err.message;
+    throw err;
+  }
+  if (expiresAt !== null && expiresAt.getTime() <= now.getTime()) {
+    return 'The access period of this course has ended.';
+  }
+  return null;
+}
+
 export interface EnrollmentState {
   status: EnrollmentStatus;
   expiresAt: Date | null;

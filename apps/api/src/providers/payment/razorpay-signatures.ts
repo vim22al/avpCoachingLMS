@@ -91,6 +91,8 @@ export function parsePaymentEntity(value: unknown): GatewayPayment | null {
     amountPaise: amount,
     currency: currency.toUpperCase(),
     status: status as GatewayPaymentStatus,
+    // Missing on a `refunded` payment counts as not captured: no access without proof of money.
+    captured: value.captured === true || status === 'captured',
     amountRefundedPaise: int(value.amount_refunded) ?? 0,
     method: str(value.method, 30),
     errorCode: str(value.error_code, 100),

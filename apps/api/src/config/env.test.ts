@@ -40,6 +40,70 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...VALID, NODE_ENV: 'production' })).toThrow(/APP_URL/);
   });
 
+  it('refuses development mode for a public https site, so production checks cannot be skipped', () => {
+    const live = { ...VALID, APP_URL: 'https://learn.example.com' };
+    // NODE_ENV missing (defaults to development) or copied from .env.example.
+    expect(() => parseEnv(live)).toThrow(/NODE_ENV: must be production when APP_URL/);
+    expect(() => parseEnv({ ...live, NODE_ENV: 'development' })).toThrow(/NODE_ENV/);
+    expect(() => parseEnv({ ...live, NODE_ENV: 'test' })).toThrow(/NODE_ENV/);
+    // Machines of developers stay in development mode, with or without https.
+    // An invalid APP_URL is reported as such, not as a crash of this check.
+    expect(() => parseEnv({ ...VALID, APP_URL: 'not a url' })).toThrow(EnvValidationError);
+    for (const appUrl of [
+      'http://localhost:5173',
+      'https://localhost:5173',
+      'https://127.0.0.1',
+      'https://lms.localhost',
+      'https://lms.test',
+      'http://learn.example.com',
+    ]) {
+      expect(parseEnv({ ...VALID, APP_URL: appUrl }).NODE_ENV, appUrl).toBe('development');
+    }
+  });
+
+  it('refuses Razorpay test keys in production unless a trial run is switched on', () => {
+    const production = {
+      ...VALID,
+      NODE_ENV: 'production',
+      APP_URL: 'https://learn.example.com',
+      PAYMENT_GATEWAY: 'razorpay',
+      RAZORPAY_KEY_SECRET: 'key-secret',
+      RAZORPAY_WEBHOOK_SECRET: 'webhook-secret',
+    };
+    const problems = (source: Record<string, string>) => {
+      try {
+        parseEnv(source);
+        return '';
+      } catch (err) {
+        return (err as EnvValidationError).problems.join('\n');
+      }
+    };
+    expect(problems({ ...production, RAZORPAY_KEY_ID: 'rzp_test_AbC123' })).toMatch(
+      /RAZORPAY_KEY_ID: is a test-mode key/,
+    );
+    expect(
+      problems({
+        ...production,
+        RAZORPAY_KEY_ID: 'rzp_test_AbC123',
+        RAZORPAY_ALLOW_TEST_KEYS: 'true',
+      }),
+    ).not.toMatch(/RAZORPAY_KEY_ID/);
+    expect(problems({ ...production, RAZORPAY_KEY_ID: 'rzp_live_AbC123' })).not.toMatch(
+      /RAZORPAY_KEY_ID/,
+    );
+    // Development keeps accepting test keys without the flag.
+    const development = parseEnv({
+      ...production,
+      NODE_ENV: 'development',
+      APP_URL: 'http://localhost:5173',
+      RAZORPAY_KEY_ID: 'rzp_test_AbC123',
+    });
+    expect(development).toMatchObject({
+      RAZORPAY_KEY_ID: 'rzp_test_AbC123',
+      RAZORPAY_ALLOW_TEST_KEYS: false,
+    });
+  });
+
   it('reads TRUST_PROXY_HOPS, which production must state explicitly', () => {
     expect(parseEnv({ ...VALID, TRUST_PROXY_HOPS: '1' }).TRUST_PROXY_HOPS).toBe(1);
     expect(parseEnv({ ...VALID, TRUST_PROXY_HOPS: ' ' }).TRUST_PROXY_HOPS).toBe(0);
@@ -152,6 +216,7 @@ describe('parseEnv', () => {
       expect(problems).toMatch(/RATE_LIMIT_ENABLED/);
       expect(problems).toMatch(/VIDEO_PROVIDER/);
       expect(problems).toMatch(/PAYMENT_GATEWAY/);
+      expect(problems).toMatch(/WEB_DIST_DIR: must be set in production/);
     }
     expect(() => parseEnv({ ...production, SESSION_SECRET: DEV_SESSION_SECRET })).toThrow(
       /SESSION_SECRET/,

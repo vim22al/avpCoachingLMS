@@ -22,6 +22,12 @@ export interface GatewayPayment {
   amountPaise: number;
   currency: string;
   status: GatewayPaymentStatus;
+  /**
+   * Razorpay's `captured` flag: true once the money was captured, and it stays true after a
+   * refund. A `refunded` payment without it is an authorization Razorpay released on its own
+   * (e.g. authorized after the auto-capture window): no money was ever taken.
+   */
+  captured: boolean;
   amountRefundedPaise: number;
   method: string | null;
   errorCode: string | null;

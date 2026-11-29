@@ -205,6 +205,28 @@ Gate after the fixes (2026-11-04): typecheck, lint, Prettier, 1 155 tests (share
 - Thumbnails are served through Node from object storage (put a CDN in front); resource uploads are buffered in memory (keep `RESOURCE_MAX_MB` modest on a small VPS).
 - GST invoices (D3); retention for `webhook_events`, `audit_logs` and `notifications` (they only grow).
 
+## Full code review (2026-11-29)
+
+Four parts: API security core, API business modules, web app, shared package / config / deployment. Lint and Prettier were clean; `npm audit` timed out on the registry and still has to be run.
+
+**Fixed (launch blockers):**
+
+- ☑ A Razorpay payment in state `refunded` that was never captured (an authorization Razorpay released on its own) becomes FAILED. Before, it mapped to PAID, so the reconcile job enrolled the student while Razorpay returned the money. `GatewayPayment` now carries Razorpay's `captured` flag.
+- ☑ Checkout (quote and order) refuses a FIXED_DATE course whose access has ended. Before, the money was captured and the enrollment then refused.
+- ☑ The API reconnects to MySQL 8 after a MySQL restart: the mariadb pool may fetch the server's RSA key (`allowPublicKeyRetrieval`) from MySQL on this machine. Before, after a reboot every login failed ("RSA public key is not available client side") until another client had signed in.
+- ☑ Configuration fails closed: a public https `APP_URL` requires `NODE_ENV=production`; production requires `WEB_DIST_DIR` (the server also checks its `index.html` at startup) and refuses `rzp_test_` keys unless `RAZORPAY_ALLOW_TEST_KEYS=true` (logged as a warning).
+- ☑ The admin overview and the revenue/course reports show a negative net (refunds of earlier sales) as "-₹…" instead of crashing (`formatSignedPaise`).
+- ☑ DEPLOYMENT.md: one `apps/api/.env` for the server and the jobs, the schedule of all six jobs, `WEB_DIST_DIR`, and a reboot check.
+
+**Still open from this review (roughly in order):**
+
+- ☐ Payments: reconcile ignores FAILED/CANCELLED orders, so a late capture whose webhook is lost is never seen; the "purchase success" email is sent even when no enrollment was created; certificates stay valid after a full refund or a revoke (owner decision: revoke or warn).
+- ☐ Web: an announcement can be sent twice (dialog reset while sending); checkout does not notice an email verified in another tab; video errors have no retry and a failed token renewal stops a playing video; prices with paise show one decimal ("₹4,499.1").
+- ☐ API: an unhandled rejection exits with code 0 (systemd `on-failure` will not restart); 4xx parser/router errors (malformed `%`, unsupported charset) answer 500; `/sitemap.xml` and the HTML pages are outside the rate limits and the sitemap is not cached; a login racing a password reset can keep its session; playback allows 60 requests / min per IP (one classroom Wi-Fi).
+- ☐ Smaller: prices of 1–99 paise can be published but not bought; a CSV report error downloads as a .csv file; a refund refused by the gateway cannot be retried from the same dialog; creating a content page uses PUT (overwrites); support ticket status race; video READY→PROCESSING race; tokens of suspended users stay usable; `http://` CORS origins in production; outbox may resend after a failed bookkeeping write; aborted CSV export hangs; video delete calls Cloudflare inside the transaction; mobile drawer focus; logout skips the unsaved-changes prompt; progress heartbeat misses an already-playing video; E2E hides the API's startup errors; `npm run lint` needs a build first; `docker-compose.yml` without `init: true`.
+- ☐ Dependencies: 22 minor/patch updates (e.g. `sanitize-html`, `nodemailer`, `express-rate-limit`, `react-router`, `vite`); `engines` allows Node 23/25 (pin `^22.13 || ^24`, match `@types/node`); `@types/nodemailer` 8 for `nodemailer` 10; `prisma` and `pino-pretty` are devDependencies.
+- ☐ Docs that contradict the code: ARCHITECTURE.md §8 (auth emails have no outbox fallback) and §7 (`YouTubeProvider`), DATABASE.md (search uses `LIKE`, not FULLTEXT; the seed), TESTING.md (truncate helper).
+
 ## Phase 12 — Deployment ⛔ (needs Hostinger plan details)
 
 - ☐ Hosting inspection (DEPLOYMENT.md §1)

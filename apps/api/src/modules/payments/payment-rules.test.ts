@@ -40,11 +40,15 @@ describe('payment state machine', () => {
   });
 
   it('maps gateway states', () => {
-    expect(targetPaymentStatus('created')).toBeNull();
-    expect(targetPaymentStatus('authorized')).toBe('AUTHORIZED');
-    expect(targetPaymentStatus('captured')).toBe('PAID');
-    expect(targetPaymentStatus('refunded')).toBe('PAID');
-    expect(targetPaymentStatus('failed')).toBe('FAILED');
+    expect(targetPaymentStatus({ status: 'created', captured: false })).toBeNull();
+    expect(targetPaymentStatus({ status: 'authorized', captured: false })).toBe('AUTHORIZED');
+    expect(targetPaymentStatus({ status: 'captured', captured: true })).toBe('PAID');
+    expect(targetPaymentStatus({ status: 'refunded', captured: true })).toBe('PAID');
+    expect(targetPaymentStatus({ status: 'failed', captured: false })).toBe('FAILED');
+  });
+
+  it('fails an authorization the gateway refunded without capturing it', () => {
+    expect(targetPaymentStatus({ status: 'refunded', captured: false })).toBe('FAILED');
   });
 });
 

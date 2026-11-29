@@ -246,7 +246,7 @@ export function createPaymentService({
         return { outcome: 'ignored', orderStatus: order.status, paymentStatus: null, email };
       }
 
-      const target = targetPaymentStatus(payment.status);
+      const target = targetPaymentStatus(payment);
       let row = await tx.payment.findUnique({ where: { gatewayPaymentId: payment.id } });
       if (row && row.orderId !== order.id) {
         logger.error({ ...context, recordedOrderId: row.orderId }, 'payment.order_conflict');
@@ -282,8 +282,12 @@ export function createPaymentService({
           data.status = target;
           if (target === 'PAID') data.capturedAt = now;
           if (target === 'FAILED') {
+            const released = payment.status === 'refunded';
+            if (released) logger.warn(context, 'payment.released_without_capture');
             data.errorCode = payment.errorCode;
-            data.errorDescription = payment.errorDescription;
+            data.errorDescription =
+              payment.errorDescription ??
+              (released ? 'Authorization released by the gateway without capture' : null);
           }
           if (previous === 'FAILED' && target === 'PAID') {
             logger.error(context, 'payment.late_capture');

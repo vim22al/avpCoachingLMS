@@ -79,6 +79,20 @@ const RAZORPAY_VARIABLES = [
   'RAZORPAY_WEBHOOK_SECRET',
 ] as const;
 
+/** True for an https URL on a real host, i.e. a site that is on the internet. */
+function isPublicHttpsUrl(value: string): boolean {
+  // An invalid APP_URL has its own validation issue; this check must not throw on it.
+  if (!URL.canParse(value)) return false;
+  const { protocol, hostname } = new URL(value);
+  const local =
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.test');
+  return protocol === 'https:' && !local;
+}
+
 const optionalSecret = z
   .string()
   .optional()
@@ -213,6 +227,9 @@ const envSchema = z
     ),
     RAZORPAY_KEY_SECRET: optionalSecret,
     RAZORPAY_WEBHOOK_SECRET: optionalSecret,
+    // Production refuses rzp_test_ keys: a test payment moves no money but still enrolls the
+    // student. `true` allows them for a trial run on the server before launch (DEPLOYMENT.md).
+    RAZORPAY_ALLOW_TEST_KEYS: booleanFlag('false'),
     // HSTS `includeSubDomains` (production only). Turn on once every subdomain of the site's
     // domain serves https (docs/SECURITY.md §10).
     HSTS_INCLUDE_SUBDOMAINS: booleanFlag('false'),
@@ -278,6 +295,18 @@ const envSchema = z
         }
       }
     }
+    // NODE_ENV defaults to development, which switches every production check off (mock
+    // payments, console email, no HSTS). A public https APP_URL means this is the live site, so a
+    // missing NODE_ENV, or NODE_ENV=development copied from .env.example, must stop the start.
+    if (env.NODE_ENV !== 'production' && isPublicHttpsUrl(env.APP_URL)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['NODE_ENV'],
+        message:
+          'must be production when APP_URL is a public https address ' +
+          '(development mode switches the production checks off)',
+      });
+    }
     if (env.NODE_ENV === 'production' && !env.APP_URL.startsWith('https://')) {
       ctx.addIssue({ code: 'custom', path: ['APP_URL'], message: 'must use https in production' });
     }
@@ -289,6 +318,14 @@ const envSchema = z
           message:
             'must be set in production: 1 behind one reverse proxy such as Nginx, ' +
             '0 only when Node faces the internet directly',
+        });
+      }
+      if (!env.WEB_DIST_DIR) {
+        // Without it only the API runs: no pages, no SEO tags, while /health/ready stays green.
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WEB_DIST_DIR'],
+          message: 'must be set in production to the built web app folder (apps/web/dist)',
         });
       }
       if (!env.SESSION_SECRET || env.SESSION_SECRET === DEV_SESSION_SECRET) {
@@ -331,6 +368,15 @@ const envSchema = z
           code: 'custom',
           path: ['PAYMENT_GATEWAY'],
           message: 'the mock payment gateway is for development only',
+        });
+      }
+      if (env.RAZORPAY_KEY_ID?.startsWith('rzp_test_') && !env.RAZORPAY_ALLOW_TEST_KEYS) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['RAZORPAY_KEY_ID'],
+          message:
+            'is a test-mode key: test payments move no money but still enroll students. ' +
+            'Use rzp_live_ keys, or set RAZORPAY_ALLOW_TEST_KEYS=true for a trial run before launch',
         });
       }
       if (!env.RATE_LIMIT_ENABLED) {

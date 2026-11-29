@@ -253,6 +253,25 @@ describe('POST /checkout/orders', () => {
     expectError(await createOrder('carol', once.courseId), 409, 'REPURCHASE_NOT_ALLOWED');
   });
 
+  it('refuses a fixed-date course whose access has ended, before any money is taken', async () => {
+    const course = await paidCourse();
+    await prisma.course.update({
+      where: { id: course.courseId },
+      data: { accessPolicy: 'FIXED_DATE', accessEndsAt: new Date(Date.now() - 60_000) },
+    });
+    const quote = await call(agents.alice!, 'post', '/checkout/quote', {
+      courseId: course.courseId,
+    });
+    expectError(quote, 409, 'ILLEGAL_STATE');
+    const res = await createOrder('alice', course.courseId);
+    expectError(res, 409, 'ILLEGAL_STATE');
+    expect(res.body.error.message).toBe('The access period of this course has ended.');
+    const orders = await prisma.order.count({
+      where: { items: { some: { courseId: course.courseId } } },
+    });
+    expect(orders).toBe(0);
+  });
+
   it('cancels the student’s earlier unpaid order for the same course', async () => {
     const course = await paidCourse();
     const first = await placeOrder('dave', course.courseId);
@@ -520,6 +539,7 @@ describe('POST /webhooks/razorpay', () => {
       amountPaise: PRICE,
       currency: 'INR',
       status: 'captured',
+      captured: true,
       amountRefundedPaise: 0,
       method: 'card',
       errorCode: null,
@@ -976,6 +996,35 @@ describe('payment jobs', () => {
     const row = await orderRow(order.orderId);
     expect(row.status).toBe('PAID');
     expect(row.enrollments).toHaveLength(1);
+  });
+
+  it('reconcile fails an authorization the gateway refunded without capturing it', async () => {
+    const course = await paidCourse();
+    const order = await placeOrder('bob', course.courseId);
+    const { payment } = gateway.simulatePayment(gatewayOrderIdOf(order), { status: 'authorized' });
+    expectStatus(await sendWebhook('payment.authorized', { payment }), 200);
+    // Never captured: Razorpay releases the authorization itself; `captured` stays false.
+    gateway.updatePayment(payment.id, {
+      status: 'refunded',
+      amountRefundedPaise: payment.amountPaise,
+    });
+    await paymentService.reconcile();
+    const row = await orderRow(order.orderId);
+    expect(row.payments.map((p) => p.status)).toEqual(['FAILED']);
+    expect(row.status).toBe('FAILED');
+    expect(row.enrollments).toHaveLength(0);
+
+    // A payment that was captured and then refunded in full is still a paid order.
+    const { order: paid, payment: captured } = await paidOrder('carol');
+    gateway.updatePayment(captured.id, {
+      status: 'refunded',
+      amountRefundedPaise: captured.amountPaise,
+    });
+    expectStatus(
+      await sendWebhook('payment.captured', { payment: { ...captured, status: 'refunded' } }),
+      200,
+    );
+    expect((await orderRow(paid.orderId)).status).toBe('PAID');
   });
 
   it('reconcile finishes refunds that are still pending', async () => {

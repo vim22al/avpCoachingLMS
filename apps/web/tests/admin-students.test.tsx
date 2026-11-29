@@ -35,6 +35,24 @@ describe('admin overview', () => {
     expect(first.query.get('to')).toBe(presetRange('30d').to);
   });
 
+  it('shows a negative net when refunds of earlier sales outweigh the range', async () => {
+    const sales = {
+      ...overview().sales,
+      grossSalesPaise: 0,
+      capturedPayments: 0,
+      refundsPaise: 49900,
+      netCollectedPaise: -49900,
+    };
+    mockApi({
+      ...signedInAs(ADMIN),
+      'GET /admin/overview': { body: { data: overview({ sales }) } },
+    });
+    renderRoute('/admin');
+
+    expect(await screen.findByText('-₹499', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText('Net collected')).toBeInTheDocument();
+  });
+
   it('warns about paid orders that gave no course access', async () => {
     mockApi({
       ...signedInAs(ADMIN),

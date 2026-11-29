@@ -1,5 +1,5 @@
 import type { AdminOverview } from '@avp/shared';
-import { formatPaise } from '@avp/shared';
+import { formatPaise, formatSignedPaise } from '@avp/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -62,7 +62,7 @@ function Kpis({ data }: { data: AdminOverview }) {
         />
         <Tile
           label="Net collected"
-          value={formatPaise(sales.netCollectedPaise)}
+          value={formatSignedPaise(sales.netCollectedPaise)}
           hint="Gross sales − refunds, before Razorpay fees"
         />
         <Tile

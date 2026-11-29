@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createApp } from './app.js';
 import { parseEnv } from './config/env.js';
 import { loadEnvFile } from './config/load-env.js';
@@ -12,6 +14,16 @@ import { settleBackgroundTasks } from './utils/background-tasks.js';
 loadEnvFile();
 const env = parseEnv(process.env);
 const logger = createLogger(env);
+
+// A wrong path would only show up as 500s on every page, so it stops the start instead.
+if (env.WEB_DIST_DIR && !existsSync(resolve(env.WEB_DIST_DIR, 'index.html'))) {
+  logger.fatal(
+    { webDistDir: resolve(env.WEB_DIST_DIR) },
+    'WEB_DIST_DIR has no index.html: build the web app (npm run build) or fix the path',
+  );
+  process.exit(1);
+}
+
 const prisma = createPrismaClient(env);
 
 const app = createApp({
@@ -33,6 +45,10 @@ const server = app.listen(env.PORT, (error) => {
     process.exit(1);
   }
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'API server listening');
+  if (env.NODE_ENV === 'production' && env.RAZORPAY_KEY_ID?.startsWith('rzp_test_')) {
+    // Allowed only by RAZORPAY_ALLOW_TEST_KEYS=true (env.ts): a trial run before launch.
+    logger.warn('Razorpay test-mode keys in production: payments move no real money');
+  }
 });
 
 let shuttingDown = false;

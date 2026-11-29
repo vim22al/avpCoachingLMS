@@ -18,3 +18,13 @@ export function formatPaise(paise: number): string {
   assertPaise(paise);
   return inrFormatter.format(paise / 100);
 }
+
+/**
+ * Formats a signed paise amount, e.g. a net total that refunds push below zero (a refund paid
+ * today for last month's sale): -50000 → "-₹500". Prices and payments use formatPaise, which
+ * refuses negative amounts.
+ */
+export function formatSignedPaise(paise: number): string {
+  if (!Number.isSafeInteger(paise)) throw new RangeError(`Invalid paise amount: ${paise}`);
+  return inrFormatter.format(paise / 100);
+}

@@ -11,7 +11,13 @@ import type {
   RevenueFigures,
   StudentActivityFigures,
 } from '@avp/shared';
-import { COURSE_REPORT_SORTS, formatPaise, MAX_PAGE, REPORT_GROUP_BYS } from '@avp/shared';
+import {
+  COURSE_REPORT_SORTS,
+  formatPaise,
+  formatSignedPaise,
+  MAX_PAGE,
+  REPORT_GROUP_BYS,
+} from '@avp/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -164,7 +170,8 @@ function TimeSeriesView<Figures>({
 }) {
   const show = (metric: Metric<Figures>, figures: Figures) => {
     const value = metric.value(figures);
-    return metric.money ? formatPaise(value) : count(value);
+    // Signed: net collected goes below zero when refunds of earlier sales outweigh new ones.
+    return metric.money ? formatSignedPaise(value) : count(value);
   };
   const charted = metrics.filter((metric) => metric.chart);
   const money = charted.some((metric) => metric.money);
@@ -210,7 +217,7 @@ function TimeSeriesView<Figures>({
           title={`${title} by ${groupBy}`}
           labels={rows.map((row) => axisLabel(row.period, groupBy))}
           series={series}
-          format={money ? formatPaise : count}
+          format={money ? formatSignedPaise : count}
         />
       )}
       <Table
@@ -395,7 +402,7 @@ const COURSE_COLUMNS: TableColumn<CourseReportRow>[] = [
     hideOnMobile: true,
     render: (r) => formatPaise(r.refundsPaise),
   },
-  { key: 'net', header: 'Net', className: num, render: (r) => formatPaise(r.netPaise) },
+  { key: 'net', header: 'Net', className: num, render: (r) => formatSignedPaise(r.netPaise) },
   {
     key: 'completion',
     header: 'Completion',

@@ -49,6 +49,35 @@ describe('admin reports', () => {
     expect(screen.getByRole('link', { name: 'Revenue' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('shows a negative net for a period with more refunds than sales', async () => {
+    const base = revenueReport();
+    const refundsOnly = {
+      grossSalesPaise: 0,
+      capturedPayments: 0,
+      refundsPaise: 100000,
+      refundsProcessed: 1,
+      netCollectedPaise: -100000,
+      paidOrders: 0,
+    };
+    mockApi({
+      ...signedInAs(ADMIN),
+      'GET /admin/reports/revenue': {
+        body: {
+          data: revenueReport({
+            rows: [{ ...base.rows[0]!, ...refundsOnly }],
+            totals: { ...base.totals, ...refundsOnly },
+          }),
+        },
+      },
+    });
+    renderRoute(REPORTS_PATH);
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Revenue' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Net collected (total)').nextSibling).toHaveTextContent('-₹1,000');
+  });
+
   it('keeps the grouping and report type in the URL and the request', async () => {
     const api = mockApi({
       ...signedInAs(ADMIN),

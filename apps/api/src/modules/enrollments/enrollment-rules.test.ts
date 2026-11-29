@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AccessPolicyError,
+  accessWindowProblem,
   activeEnrollmentKey,
   computeExpiresAt,
   effectivePricePaise,
@@ -45,6 +46,24 @@ describe('computeExpiresAt', () => {
     expect(() =>
       computeExpiresAt({ accessPolicy: 'FIXED_DATE', accessDays: null, accessEndsAt: null }, NOW),
     ).toThrow(AccessPolicyError);
+  });
+});
+
+describe('accessWindowProblem', () => {
+  const fixed = (accessEndsAt: Date | null) =>
+    ({ accessPolicy: 'FIXED_DATE', accessDays: null, accessEndsAt }) as const;
+
+  it('allows a course whose access has not ended', () => {
+    expect(accessWindowProblem(fixed(new Date(NOW.getTime() + DAY)), NOW)).toBeNull();
+    expect(
+      accessWindowProblem({ accessPolicy: 'LIFETIME', accessDays: null, accessEndsAt: null }, NOW),
+    ).toBeNull();
+  });
+
+  it('refuses a FIXED_DATE course whose end date has passed, or an incomplete policy', () => {
+    expect(accessWindowProblem(fixed(NOW), NOW)).toMatch(/access period of this course has ended/);
+    expect(accessWindowProblem(fixed(new Date(NOW.getTime() - DAY)), NOW)).toMatch(/has ended/);
+    expect(accessWindowProblem(fixed(null), NOW)).toMatch(/no access end date/);
   });
 });
 

@@ -1,5 +1,5 @@
 import { MIN_GATEWAY_AMOUNT_PAISE, type PaymentStatus } from '@avp/shared';
-import type { GatewayPaymentStatus } from '../../providers/payment/index.js';
+import type { GatewayPayment } from '../../providers/payment/index.js';
 
 // Pure payment and coupon rules (docs/ARCHITECTURE.md §6.3, PRD §4.11), free of I/O so they are
 // unit-tested directly.
@@ -26,19 +26,23 @@ export function paymentTransition(from: PaymentStatus, to: PaymentStatus): Trans
 }
 
 /**
- * The payment status a gateway state asks for. `refunded` means the money was captured (and
- * returned later); refunds themselves are tracked through Refund rows, so it maps to PAID.
- * `created` asks for nothing.
+ * The payment status a gateway state asks for. `created` asks for nothing. A `refunded` payment
+ * that was captured had its money taken and returned later; refunds themselves are tracked
+ * through Refund rows, so it maps to PAID. One that was never captured is an authorization the
+ * gateway released on its own (no money taken, ARCHITECTURE.md §6.3), so it maps to FAILED.
  */
-export function targetPaymentStatus(status: GatewayPaymentStatus): PaymentStatus | null {
-  switch (status) {
+export function targetPaymentStatus(
+  payment: Pick<GatewayPayment, 'status' | 'captured'>,
+): PaymentStatus | null {
+  switch (payment.status) {
     case 'created':
       return null;
     case 'authorized':
       return 'AUTHORIZED';
     case 'captured':
-    case 'refunded':
       return 'PAID';
+    case 'refunded':
+      return payment.captured ? 'PAID' : 'FAILED';
     case 'failed':
       return 'FAILED';
   }

@@ -33,8 +33,8 @@ const booleanQuery = z
  * 00:00 IST and `to` includes the whole day (it becomes the next day's 00:00 IST, exclusive).
  */
 export const rangeBoundSchema = z.union([
-  z.iso.date({ message: 'Use a date (YYYY-MM-DD) or an ISO date and time' }),
-  z.iso.datetime({ offset: true, message: 'Use a date (YYYY-MM-DD) or an ISO date and time' }),
+  z.iso.date({ error: 'Use a date (YYYY-MM-DD) or an ISO date and time' }),
+  z.iso.datetime({ offset: true, error: 'Use a date (YYYY-MM-DD) or an ISO date and time' }),
 ]);
 
 /** The time zone admin reports use for calendar days (PRD A10). UTC+05:30, no DST. */

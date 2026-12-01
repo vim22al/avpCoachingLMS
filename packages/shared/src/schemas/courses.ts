@@ -134,7 +134,7 @@ export const updateCategoryRequestSchema = z
     slug: categorySlugSchema.optional(),
   })
   .strict()
-  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
+  .refine((body) => Object.keys(body).length > 0, { error: 'Nothing to update' });
 export type UpdateCategoryRequest = z.infer<typeof updateCategoryRequestSchema>;
 
 /** PUT /admin/categories/order — every category id, exactly once, in the new order. */
@@ -294,7 +294,7 @@ export const updateLessonRequestSchema = z
   })
   .partial()
   .strict()
-  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
+  .refine((body) => Object.keys(body).length > 0, { error: 'Nothing to update' });
 export type UpdateLessonRequest = z.infer<typeof updateLessonRequestSchema>;
 
 /** PUT /admin/sections/:sectionId/lessons/order — exactly this section's lessons, in order. */

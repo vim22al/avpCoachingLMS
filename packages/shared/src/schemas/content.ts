@@ -95,7 +95,7 @@ export const siteHeroSchema = z
   .strict()
   .refine((hero) => (hero.ctaLabel === '') === (hero.ctaHref === ''), {
     path: ['ctaHref'],
-    message: 'Give the button both a text and a link (or neither)',
+    error: 'Give the button both a text and a link (or neither)',
   });
 
 const titledItemSchema = z

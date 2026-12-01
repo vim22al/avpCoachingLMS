@@ -36,7 +36,7 @@ const paiseSchema = (label: string) =>
     .min(1, `${label} must be at least 1 paise`)
     .max(COUPON_MAX_PAISE, `${label} is too large`);
 
-const instantSchema = z.iso.datetime({ offset: true, message: 'Use an ISO date and time' });
+const instantSchema = z.iso.datetime({ offset: true, error: 'Use an ISO date and time' });
 
 const couponFields = {
   code: couponCodeSchema,
@@ -141,7 +141,7 @@ export const updateCouponRequestSchema = z
   .object(couponFields)
   .partial()
   .strict()
-  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
+  .refine((body) => Object.keys(body).length > 0, { error: 'Nothing to update' });
 export type UpdateCouponRequest = z.infer<typeof updateCouponRequestSchema>;
 
 /** GET /admin/coupons */

@@ -79,7 +79,7 @@ export const updateVideoRequestSchema = z
   })
   .partial()
   .strict()
-  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
+  .refine((body) => Object.keys(body).length > 0, { error: 'Nothing to update' });
 export type UpdateVideoRequest = z.infer<typeof updateVideoRequestSchema>;
 
 /** A video in the admin library. */

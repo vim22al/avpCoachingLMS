@@ -468,13 +468,13 @@ model WebhookEvent { id; provider WebhookProvider; eventId String; eventType Str
 
 ## 6. Indexing & search notes
 
-- Course search uses MySQL `FULLTEXT(title, shortDescription)` in natural-language mode, with `LIKE 'prefix%'` fallback for queries under the FULLTEXT minimum token size.
+- Course search matches `title` and `shortDescription` with `LIKE '%text%'` (wildcards in the query are escaped; `catalogue.service.ts`). That reads every published course, which is fine for a catalogue of hundreds. The `FULLTEXT(title, shortDescription)` index exists but is not used yet: switch to `MATCH … AGAINST` in natural-language mode (keeping `LIKE` for words shorter than the FULLTEXT minimum) once the catalogue grows.
 - Student search: `email` unique index (prefix match) + `name` index.
 - Reports aggregate with indexed `(status, createdAt)` / `(status, processedAt)`.
 
 ## 7. Migrations & seed
 
 - `prisma migrate dev` locally, `prisma migrate deploy` in production (never `migrate reset` or `db push` against production).
-- `seed.ts` (development only, refuses `NODE_ENV=production`): categories, a sample course with a YouTube preview lesson, test student.
+- `seed.ts` (`npx prisma db seed`; refuses `NODE_ENV=production`): default `SiteSetting` rows, empty unpublished policy pages and the starter categories, all upserted. It creates no users, courses or orders.
 - `npm run admin:create -- --email … ` CLI: prompts for password interactively (never in shell history/env), creates the ADMIN, writes AuditLog.
-- Safe production bootstrap seed: default `SiteSetting` rows and empty policy pages only.
+- There is no production seed: a fresh production database starts with `migrate deploy` and `admin:create`; settings fall back to their built-in defaults until an admin saves them, and pages and categories are created in the admin area.

@@ -152,7 +152,7 @@ export const updateProfileRequestSchema = z
     (body) =>
       body.name !== undefined || body.phone !== undefined || body.announcementEmails !== undefined,
     {
-      message: 'Nothing to update',
+      error: 'Nothing to update',
     },
   );
 export type UpdateProfileRequest = z.infer<typeof updateProfileRequestSchema>;
@@ -162,7 +162,7 @@ export const changePasswordRequestSchema = z
   .strict()
   .refine((body) => body.currentPassword !== body.newPassword, {
     path: ['newPassword'],
-    message: 'The new password must be different from the current one',
+    error: 'The new password must be different from the current one',
   });
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
 

@@ -196,8 +196,8 @@ describe('support inbox', () => {
         call(student, 'post', `/me/support-tickets/${id}/messages`, { body: 'Any news?' }),
       ]);
       expectStatus(close, 200);
-      // The reply either went first (then the close wins) or found the ticket closed.
-      expect([200, 409]).toContain(reply.status);
+      // The reply either went first (201, then the close wins) or found the ticket closed (409).
+      expect([201, 409]).toContain(reply.status);
       const row = await prisma.supportTicket.findUniqueOrThrow({ where: { id } });
       expect(row.status).toBe('CLOSED');
     }

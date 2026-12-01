@@ -26,7 +26,7 @@ Decision rule: see ARCHITECTURE.md §9. VPS is the recommended target.
 
 ```
 Internet → Nginx (TLS, gzip, static cache headers, 50 MB body limit for resource uploads)
-         → Node 22/24 LTS process (systemd or PM2) :3000  — serves /api/v1 + SPA
+         → Node 24/26 LTS process (systemd or PM2) :3000  — serves /api/v1 + SPA
          → MySQL 8 (localhost, app user least-privilege)
 Cron (systemd timers) → npm run jobs:<job>:dist   (in apps/api; all six jobs, see §5)
 External: Cloudflare Stream, Razorpay, email provider, Cloudflare R2
@@ -72,7 +72,7 @@ Differences from the brief's list: `SESSION_STORE_CONFIGURATION` is dropped (ses
 ## 5. Build, migrate, start (planned)
 
 ```bash
-npm ci
+npm ci                                          # with dev deps: the build needs tsc and Vite
 npm run build                                   # shared → api → web
 npx -w apps/api prisma migrate deploy           # never migrate reset/dev in prod
 npm run -w apps/api admin:create:dist           # once, interactive (no tsx needed; run in a real terminal)

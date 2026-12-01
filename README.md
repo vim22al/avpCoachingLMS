@@ -18,7 +18,7 @@ full product description is in [docs/PRD.md](docs/PRD.md).
 
 ## Prerequisites
 
-- **Node.js 22.12 or newer** (check with `node -v`) and **npm** (comes with Node)
+- **Node.js 22.22.2+, 24.15+ or 26** (an LTS line; check with `node -v`) and **npm** (comes with Node). Older patch releases install with an "EBADENGINE" warning because the test tooling (jsdom) needs them.
 - **Docker Desktop** (or Docker Engine with Compose) — used only to run MySQL locally
 
 ## First-time setup

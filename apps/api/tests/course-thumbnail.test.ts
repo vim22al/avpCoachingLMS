@@ -123,7 +123,7 @@ describe('POST /admin/courses/:courseId/thumbnail', () => {
 
     const jpeg = await solidImage(800, 600)
       .jpeg()
-      .withMetadata({ exif: { IFD0: { Copyright: 'secret-owner-gps' } } })
+      .withExif({ IFD0: { Copyright: 'secret-owner-gps' } })
       .toBuffer();
     expect((await sharp(jpeg).metadata()).exif).toBeDefined();
     const second = expectStatus(await upload(courseId, jpeg, 'photo.JPG', 'image/jpeg'), 200).body

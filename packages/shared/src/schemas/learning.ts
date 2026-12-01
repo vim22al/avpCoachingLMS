@@ -88,7 +88,7 @@ const reasonSchema = z
   .max(ENROLLMENT_REASON_MAX_LENGTH, `At most ${ENROLLMENT_REASON_MAX_LENGTH} characters`);
 
 /** An end date sent by the admin; null means no end date (lifetime access). */
-const accessEndSchema = z.iso.datetime({ offset: true, message: 'Use an ISO date and time' });
+const accessEndSchema = z.iso.datetime({ offset: true, error: 'Use an ISO date and time' });
 
 export const studentEnrollmentSchema = z.object({
   id: z.string(),

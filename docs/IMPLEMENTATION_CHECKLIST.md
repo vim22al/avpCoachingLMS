@@ -238,12 +238,18 @@ Four parts: API security core, API business modules, web app, shared package / c
 - ☑ Tooling: the E2E API server's errors reach the Playwright output; `npm run lint` builds `@avp/shared` and the Prisma client first (`prelint`); the local MySQL container runs with `init: true` (run `npm run db:up` once to recreate it).
 - ☑ Checked, no change: deleting a video calls Cloudflare inside the transaction on purpose (a failure rolls the delete back); if the commit fails afterwards, deleting again works because a video Cloudflare no longer has counts as deleted.
 
+**Dependencies and docs (2026-11-29):**
+
+- ☑ Minor/patch updates: ESLint 10.16.0 and typescript-eslint 8.74.0 (clears the 9 moderate `minimatch` advisories), AWS SDK 3.1179.0, express-rate-limit 8.7.5, nodemailer 10.6.1, sanitize-html 2.18.2, sharp 0.35.6, supertest 7.3.2, TanStack Query 5.108.4, lucide-react 1.84.0, React Router 8.5.3, Vite 8.4.0, Vitejs plugin-react 6.3.0, Tailwind 4.3.5, Playwright 1.65.1 (run `npx playwright install` before E2E), Testing Library and `@types/react` patches. Left on purpose: `@testing-library/jest-dom` 8 and `@types/node` 26 (majors), jsdom (npm's "latest" is older than ours), Prisma (8.0 is a release candidate). The newer typescript-eslint reports deprecated APIs, so Zod's `message` option became `error` (same behaviour) and two tests use sharp's `withExif()`.
+- ☑ `engines` is `^22.22.2 || ^24.15.0 || ^26.0.0` (jsdom's range; no odd releases) and `@types/node` follows Node 22, the oldest supported line. `prisma` is a runtime dependency (migrations on the server); `pino-pretty` stays a dev dependency (development logs only). `@types/nodemailer` 8 is the newest there is.
+- ☑ Docs brought in line with the code: ARCHITECTURE.md (no `YouTubeProvider` class; auth emails are not retried), DATABASE.md (search uses `LIKE`, the FULLTEXT index is unused for now; what the seed creates; no production seed), TESTING.md (test data handling), README and DEPLOYMENT.md (Node versions).
+- ☐ `npm audit`: 3 high advisories remain in Prisma's CLI config loader (`effect` ReDoS, via `@prisma/config`); the only offered fix is a downgrade to Prisma 6. It parses our own `prisma.config.ts`, not user input. Update when Prisma 7 ships a patched `effect`.
+
 **Still open from this review (roughly in order):**
 
 - ☐ Announcements have no idempotency key in the API: a send that a proxy times out but the API completes can be sent again by the admin.
 - ☐ Content pages: saving an editor left open after another admin deleted the page brings it back (PUT is an upsert; needs an update-only API call).
-- ☐ Dependencies: 22 minor/patch updates (e.g. `sanitize-html`, `nodemailer`, `express-rate-limit`, `react-router`, `vite`); `engines` allows Node 23/25 (pin `^22.13 || ^24`, match `@types/node`); `@types/nodemailer` 8 for `nodemailer` 10; `prisma` and `pino-pretty` are devDependencies.
-- ☐ Docs that contradict the code: ARCHITECTURE.md §8 (auth emails have no outbox fallback) and §7 (`YouTubeProvider`), DATABASE.md (search uses `LIKE`, not FULLTEXT; the seed), TESTING.md (truncate helper).
+- ☐ Local Node is 24.4.1: update to the newest Node 24 (24.15+) or 26 LTS, or every install warns about jsdom's engine range.
 
 ## Phase 12 — Deployment ⛔ (needs Hostinger plan details)
 

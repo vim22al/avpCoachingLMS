@@ -92,7 +92,7 @@ interface VideoProvider {
 }
 ```
 
-Implementations: `CloudflareStreamProvider`, `YouTubeProvider` (no upload/webhook; ID validation only), `MockVideoProvider` (tests/dev only, refuses to load when `NODE_ENV=production`).
+Implementations: `CloudflareStreamProvider` and `MockVideoProvider` (tests/dev only, refuses to load when `NODE_ENV=production`). YouTube has no provider class: it needs no upload or webhook, so its id is only validated (`parseYoutubeVideoId`) and played through an embed URL (§5.1).
 
 ### 5.1 Cloudflare Stream (re-verified against developers.cloudflare.com on 2026-11-01)
 
@@ -184,7 +184,7 @@ Shared hosting may not allow long-running background processes, so all backgroun
 | `reconcile-payments` | every 30 min  | Fetch Razorpay state for PENDING orders > 15 min old; cancel stale unpaid orders     |
 | `cleanup`            | daily         | Delete expired sessions/tokens, stale PENDING orders → CANCELLED (kept, not deleted) |
 
-Auth emails (verify/reset) are sent synchronously in-request with outbox fallback, so they work even if cron is delayed.
+Auth emails (verify, password reset, device reset) are sent in the request, so they work even if cron is delayed. They carry one-time links, which the outbox must never store, so a failed send is not retried: the row is FAILED and the user asks for a new link (`SECRET_TEMPLATES` in `email-templates.ts`).
 
 ## 9. Hosting decision matrix (Hostinger — plan unknown)
 
@@ -219,4 +219,4 @@ Checked on 2026-10-26 via `npm view`: React 19.3, Vite 8.3, Tailwind 4.3, React 
 
 - **Prisma:** npm `latest` currently points to `8.0.0-rc.27` (a release candidate). We will pin the newest **stable 7.x** with the MariaDB/MySQL driver adapter (`@prisma/adapter-mariadb` 7.10.1), not the RC.
 - **TypeScript:** 7.0.2 is latest. We will use it only if `typescript-eslint` officially supports it at install time; otherwise pin the latest 5.9.x.
-- **Node runtime target:** an LTS line that the chosen host also supports (local machine has Node 24.4.1).
+- **Node runtime target:** an LTS line that the chosen host also supports. `engines` in the root package.json is `^22.22.2 || ^24.15.0 || ^26.0.0` (the strictest dependency range, jsdom's; Prisma 7 and Vitest 5 reject the odd releases), and `@types/node` follows the oldest line (22), so Node 24-only APIs do not typecheck. Production: Node 24 or 26 LTS.

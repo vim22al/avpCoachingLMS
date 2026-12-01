@@ -105,7 +105,7 @@ beforeAll(async () => {
   PNG = await sharp({
     create: { width: 40, height: 30, channels: 3, background: { r: 10, g: 120, b: 200 } },
   })
-    .withMetadata({ exif: { IFD0: { Copyright: 'secret-gps-like-metadata' } } })
+    .withExif({ IFD0: { Copyright: 'secret-gps-like-metadata' } })
     .png()
     .toBuffer();
   for (const [key, email] of Object.entries(emails) as [Who, string][]) {

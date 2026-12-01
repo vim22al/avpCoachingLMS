@@ -173,7 +173,7 @@ export type MockPayResponse = z.infer<typeof mockPayResponseSchema>;
 
 // ─────────────── Admin: orders, payments, refunds ───────────────
 
-const instantSchema = z.iso.datetime({ offset: true, message: 'Use an ISO date and time' });
+const instantSchema = z.iso.datetime({ offset: true, error: 'Use an ISO date and time' });
 
 /** GET /admin/orders and /admin/exports/orders.csv. `q`: order number, email or gateway id. */
 export const adminOrderListQuerySchema = paginationQuerySchema
